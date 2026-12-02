@@ -29,7 +29,14 @@
             </intent-filter>
         </activity>
 
-        <!-- M1 起按 §1.5 追加 alarm / widget 组件；本阶段 manifest 只声明已存在的类 -->
+        <!-- 主通道：alarm 到点 → 过闸门 + 入队 + 无条件重排（§5.3） -->
+        <receiver
+            android:name=".alarm.AlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.keke.telecomflow.action.REFRESH_ALARM" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

@@ -2,6 +2,7 @@ package com.keke.telecomflow
 
 import android.content.Context
 import android.util.Log
+import com.keke.telecomflow.alarm.AlarmScheduler
 import com.keke.telecomflow.core.AppClock
 import com.keke.telecomflow.core.NetworkState
 import com.keke.telecomflow.core.SystemAppClock
@@ -55,6 +56,9 @@ class AppGraph(context: Context) {
             credentialImportId = { authStore.read()?.importId },
         )
     }
+
+    /** 唯一 alarm 出口（§5.2）：receiver / Worker / 设置页改间隔都只走它。 */
+    val alarmScheduler: AlarmScheduler by lazy { AlarmScheduler(appContext, scheduleStore, clock) }
 
     val flowSummary: Flow<FlowSummary?> get() = flowStore.summary
 
