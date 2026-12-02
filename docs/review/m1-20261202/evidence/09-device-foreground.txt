@@ -1,0 +1,23 @@
+# 真机取证时的前台状态（说明为什么没有截图证据）
+
+## 截图时刻设备真实前台（screencap 拍到的是第三方视频通话，已删除该截图，不采信）
+$ adb -s 10AG960U320021M shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"
+  mCurrentFocus=Window{f55c4bb u0 com.tencent.mm/com.tencent.mm.plugin.voip.ui.VideoActivity type=1}
+  mFocusedApp=ActivityRecord{138502923 u0 com.tencent.mm/.plugin.voip.ui.VideoActivity t2739 d0}
+
+## 同一时刻 resumed activity
+  topResumedActivity=ActivityRecord{138502923 u0 com.tencent.mm/.plugin.voip.ui.VideoActivity t2739 d0}
+  ResumedActivity: ActivityRecord{138502923 u0 com.tencent.mm/.plugin.voip.ui.VideoActivity t2739 d0}
+
+## 本应用冷启动（在通话进行中拉起，未崩）
+$ adb -s 10AG960U320021M shell am start -W -n com.keke.telecomflow/.MainActivity
+  Status: ok
+  Activity: com.keke.telecomflow/.MainActivity
+  TotalTime: 741
+  WaitTime: 750
+
+## 首页渲染证据（uiautomator dump，package=com.keke.telecomflow）
+见 07-ui-dump.xml（dump 到了本应用的完整文本树，说明拉起到 dump 之间本应用在前台）
+
+## 崩溃检查
+$ adb -s 10AG960U320021M logcat -d -b crash | grep telecomflow   → 无输出

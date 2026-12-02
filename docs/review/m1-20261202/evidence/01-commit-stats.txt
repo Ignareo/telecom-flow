@@ -1,0 +1,56 @@
+########## aa004bc feat(M1): 数据/网络/导入/首页最小闭环 + 真机可安装
+ .../src/main/java/com/keke/telecomflow/AppGraph.kt |  77 ++++++++++
+ .../main/java/com/keke/telecomflow/MainActivity.kt |  44 +++---
+ .../java/com/keke/telecomflow/TelecomFlowApp.kt    |  15 +-
+ .../java/com/keke/telecomflow/data/AuthStore.kt    | 133 +++++++++++++++++
+ .../keke/telecomflow/data/CredentialRepository.kt  |  12 ++
+ .../java/com/keke/telecomflow/data/DataStores.kt   |  12 ++
+ .../java/com/keke/telecomflow/data/FlowParser.kt   | 110 ++++++++++++++
+ .../java/com/keke/telecomflow/data/FlowStore.kt    |  41 ++++++
+ .../com/keke/telecomflow/data/PayloadParser.kt     | 127 ++++++++++++++++
+ .../java/com/keke/telecomflow/data/model/Models.kt | 114 ++++++++++++++
+ .../com/keke/telecomflow/data/serial/AppJson.kt    |  13 ++
+ .../telecomflow/data/serial/TimeSerializers.kt     |  73 +++++++++
+ .../java/com/keke/telecomflow/net/ApiOutcome.kt    |  41 ++++++
+ .../com/keke/telecomflow/net/RequestBuilder.kt     |  48 +++++-
+ .../java/com/keke/telecomflow/net/TelecomApi.kt    |  58 ++++++++
+ .../main/java/com/keke/telecomflow/ui/AppRoot.kt   |  64 ++++++++
+ .../main/java/com/keke/telecomflow/ui/Format.kt    |  28 ++++
+ .../java/com/keke/telecomflow/ui/HomeScreen.kt     | 121 +++++++++++++++
+ .../java/com/keke/telecomflow/ui/ImportScreen.kt   |  81 ++++++++++
+ .../src/main/java/com/keke/telecomflow/ui/Theme.kt |  11 ++
+ .../com/keke/telecomflow/data/FlowParserTest.kt    | 131 +++++++++++++++++
+ .../com/keke/telecomflow/data/PayloadParserTest.kt | 163 +++++++++++++++++++++
+ 22 files changed, 1485 insertions(+), 32 deletions(-)
+
+########## 1744d48 feat(tools): 短信验证码登录落地（政企号）+ 真实响应 fixture
+ tools/fetch_sample.py                        |  19 +-
+ tools/fixtures/README.md                     |  43 ++-
+ tools/fixtures/qryImportantData.missing.json | 382 +++++++++++++++++++++---
+ tools/fixtures/qryImportantData.sample.json  | 421 +++++++++++++++++++++++----
+ tools/get_token.py                           | 415 +++++++++++++++++++++++++-
+ tools/research-sms-login.md                  | 114 ++++++++
+ 6 files changed, 1267 insertions(+), 127 deletions(-)
+
+########## 7212595 fix(tools): 真机基线设备序列号脱敏（保留后 6 位）
+ tools/fixtures/device-baseline.txt | 27 ++++++++++++++-------------
+ 1 file changed, 14 insertions(+), 13 deletions(-)
+
+########## 5f840b9 feat(task-8): 语音/欠费口径按官方修订（PLAN v1.4）+ 真实 fixture 接入
+ IMPLEMENTATION.md                                  |  49 ++-
+ PLAN.md                                            |  20 +-
+ .../java/com/keke/telecomflow/data/FlowParser.kt   |  34 +-
+ .../java/com/keke/telecomflow/data/model/Models.kt |   7 +
+ .../java/com/keke/telecomflow/ui/HomeScreen.kt     |  12 +
+ .../com/keke/telecomflow/data/FlowParserTest.kt    | 119 +++++++
+ .../keke/telecomflow/data/FlowSummaryCompatTest.kt |  78 ++++
+ .../com/keke/telecomflow/data/RealApiProbeTest.kt  |  62 ++++
+ .../test/resources/qryImportantData.sample.json    | 395 +++++++++++++++++++++
+ android/gradle/libs.versions.toml                  |   1 -
+ 10 files changed, 762 insertions(+), 15 deletions(-)
+
+########## 90145d6 docs(task-9): F1–F7 文档修补与契约对齐
+ IMPLEMENTATION.md | 10 ++++------
+ PLAN.md           | 10 +++++++---
+ 2 files changed, 11 insertions(+), 9 deletions(-)
+

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.keke.telecomflow.data.RealApiProbeTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-02T12:57:17.200Z" hostname="Tiat-MacBook-Air.local" time="2.049">
+  <properties/>
+  <testcase name="realQuery_matchesHomeFormatting" classname="com.keke.telecomflow.data.RealApiProbeTest" time="2.048"/>
+  <system-out><![CDATA[=== API 原值 / 首页显示串 ===
+剩余通用流量  81056859 KB → 77.30 GB
+已用通用流量  7577570 KB → 7.23 GB
+派生总量      88634429 KB → 84.53 GB
+当前欠费      arrear=5175.10 balance=0.00 → 5175.10
+剩余通用语音  6002 分钟 → 6002 分钟
+专用语音      2000 分钟 → 2000 分钟
+语音合计      8002 分钟（voiceDataInfo.balance）
+流量包条数    1
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

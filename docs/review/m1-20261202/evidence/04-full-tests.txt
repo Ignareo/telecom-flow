@@ -1,0 +1,15 @@
+### 全量 testDebugUnitTest（--rerun，不带 --tests 过滤）
+> Task :app:extractDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:testDebugUnitTest
+
+BUILD SUCCESSFUL in 924ms
+27 actionable tasks: 1 executed, 26 up-to-date
+TEST_EXIT=0
+
+com.keke.telecomflow.core.ShiftTest                        tests=5 skipped=0 failures=0 errors=0
+com.keke.telecomflow.core.TimestampTest                    tests=6 skipped=0 failures=0 errors=0
+com.keke.telecomflow.data.FlowParserTest                   tests=14 skipped=0 failures=0 errors=0
+com.keke.telecomflow.data.FlowSummaryCompatTest            tests=2 skipped=0 failures=0 errors=0
+com.keke.telecomflow.data.PayloadParserTest                tests=15 skipped=0 failures=0 errors=0
+com.keke.telecomflow.data.RealApiProbeTest                 tests=1 skipped=1 failures=0 errors=0
+TOTAL tests=43 skipped=1 failures=0 errors=0
