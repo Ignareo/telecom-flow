@@ -57,7 +57,8 @@ fun ImportScreen(graph: AppGraph) {
                             graph.authStore.write(result.credential)
                             // PLAN §5.5 第 3 步：复位调度状态并 ack 本次 importId（幂等恢复的对应写点）
                             graph.scheduleStore.update { it.resetAfterImport(result.credential.importId) }
-                            // M2 后续：alarmScheduler.schedule() 让下一次 alarm 立即恢复出网
+                            // 重导入成功后立即重算 alarm：needsReimport 已清零，下一次到点即恢复出网（S6 / N4）
+                            graph.alarmScheduler.scheduleQuietly()
                             importedPhone = result.credential.phone
                             message = result.warnings.joinToString("；").ifEmpty { "导入成功" }
                             clearClipboardIfEquals(context, text)
