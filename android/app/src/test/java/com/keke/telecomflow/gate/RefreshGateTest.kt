@@ -103,13 +103,13 @@ class RefreshGateTest {
 
         // 早触发 -3s：SCHEDULED_SKEW(5s) 容忍 → Run
         assertEquals(Verdict.Run, shouldRun(success.plus(base).minusSeconds(3), state, Trigger.SCHEDULED, online, token))
-        // 早触发 -6s：超出容差 → TOO_SOON，且 lastAttemptAt 不被本函数改写
-        val before = state.lastAttemptAt
+        // 早触发 -6s：超出容差 → TOO_SOON
+        // 「Skip 不推进 lastAttemptAt」是状态层断言，落在 CoordinatorFlowTest#skip_tooSoon_writesNothing_andNeverPosts
+        // （fake store 断言 update 调用 0 次）；纯函数不会改入参，这里不再写自比式断言（R1）
         assertEquals(
             Verdict.Skip(Reason.TOO_SOON),
             shouldRun(success.plus(base).minusSeconds(6), state, Trigger.SCHEDULED, online, token),
         )
-        assertEquals(before, state.lastAttemptAt)
     }
 
     @Test
@@ -161,7 +161,7 @@ class RefreshGateTest {
     fun gate_isPure_andNeverWritesState() {
         val now = at(14, 0)
         val state = ScheduleState(lastSuccessAt = now.minus(Duration.ofHours(1)))
-        val before = state
+        val before = state.copy()   // 独立副本，避免「自己跟自己比」（R1）
         assertEquals(Verdict.Run, shouldRun(now, state, Trigger.SCHEDULED, online, token))
         assertEquals("闸门是纯函数，不得改动入参状态", before, state)
     }
