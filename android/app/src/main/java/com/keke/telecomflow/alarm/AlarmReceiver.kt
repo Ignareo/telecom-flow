@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.keke.telecomflow.core.Consts
+import com.keke.telecomflow.worker.Trigger
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -17,7 +18,9 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         runInGraph(context) { graph ->
             try {
-                withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) { graph.refreshOnce() }
+                withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) {
+                    graph.refreshCoordinator.request(Trigger.SCHEDULED)
+                }
             } finally {
                 graph.rescheduleAlarmWithBudget()
             }

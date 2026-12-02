@@ -22,8 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.keke.telecomflow.AppGraph
-import com.keke.telecomflow.RefreshOutcome
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.worker.Trigger
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -86,12 +86,9 @@ fun HomeScreen(
                     onClick = {
                         busy = true
                         scope.launch {
-                            message = when (val outcome = graph.refreshOnce()) {
-                                is RefreshOutcome.Success -> "刷新成功（${outcome.summary.items.size} 个流量包）"
-                                RefreshOutcome.NeedsReimport -> "token 失效，请重新导入"
-                                RefreshOutcome.Offline -> "当前离线，未出网"
-                                is RefreshOutcome.Failed -> "刷新失败：${outcome.message}"
-                            }
+                            // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责
+                            graph.refreshCoordinator.request(Trigger.MANUAL)
+                            message = "已提交刷新（结果到达后本页自动更新）"
                             busy = false
                         }
                     },

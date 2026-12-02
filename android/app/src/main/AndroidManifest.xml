@@ -38,5 +38,34 @@
             </intent-filter>
         </receiver>
 
+        <!-- 开机 / 应用更新后重建调度链（§5.3）：不依赖 Worker 成功与否都重排 alarm（N9） -->
+        <receiver
+            android:name=".alarm.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 通知「刷新」action / 小组件刷新键（MANUAL）：不启动 App，只入队（§5.3） -->
+        <receiver
+            android:name=".alarm.ManualRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.keke.telecomflow.action.MANUAL_REFRESH" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 精确闹钟授权变化 → 同步开关并立即重排（§7.7 第 4 条） -->
+        <receiver
+            android:name=".alarm.ExactAlarmPermissionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>

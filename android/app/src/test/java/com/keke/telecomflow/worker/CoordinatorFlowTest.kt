@@ -1,0 +1,375 @@
+package com.keke.telecomflow.worker
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.keke.telecomflow.core.AppClock
+import com.keke.telecomflow.data.CredentialRepository
+import com.keke.telecomflow.data.ScheduleStateRepository
+import com.keke.telecomflow.data.ScheduleStateStore
+import com.keke.telecomflow.data.model.AuthCredential
+import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.data.model.RequestConsts
+import com.keke.telecomflow.data.model.ScheduleState
+import com.keke.telecomflow.net.ApiOutcome
+import com.keke.telecomflow.net.TelecomApi
+import com.keke.telecomflow.notify.RefreshNotifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * F1 收口的单测层：四类写序 + Skip 零写 + X201 语义。
+ *
+ * 用真实 `ScheduleStateStore`（临时目录上的 preferences_pb）+ fake api / notifier / enqueuer，
+ * 断言因此落在**执行前后的真实状态**上，而不是被包装函数自己「报告成功」。
+ */
+class CoordinatorFlowTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private var scope: CoroutineScope? = null
+    private lateinit var file: File
+
+    /** 基准时刻 = 2026-03-01 14:05:06 CST（静默期外）。 */
+    private val baseNow: Instant = Instant.parse("2026-03-01T06:05:06Z")
+
+    @After
+    fun tearDown() {
+        scope?.let { active -> runBlocking { active.coroutineContext[Job]?.cancelAndJoin() } }
+    }
+
+    @Test
+    fun run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary() = runBlocking {
+        val h = harness()
+        val report = h.coordinator.runOnce(Trigger.SCHEDULED)
+
+        assertEquals(RunReport.Success, report)
+        // 唯一写序：写 attempt → 出网 → 写 success → 写 UI 镜像 → 通知 → 重排 alarm
+        assertEquals(
+            listOf("store.update", "api.query", "store.update", "flow.write", "notify.update", "alarm.schedule"),
+            h.events,
+        )
+        // ① Run 的第一次写入只有 lastAttemptAt（同一个 edit，一个事务）
+        val attemptWrite = h.store.updates.first()
+        assertEquals(baseNow, attemptWrite.lastAttemptAt)
+        assertNull(attemptWrite.lastSuccessAt)
+        assertEquals(0, attemptWrite.failStreak)
+
+        // ② POST 发生时 lastAttemptAt 已落盘
+        assertEquals(baseNow, h.stateAtPost.lastAttemptAt)
+
+        // ③ 成功先写 lastSuccessAt，再写 FlowSummary.fetchedAt
+        val successWrite = h.store.updates[1]
+        assertEquals(baseNow, successWrite.lastSuccessAt)
+        assertNull(successWrite.nextEligibleAt)
+        assertEquals(0, successWrite.failStreak)
+        assertEquals(baseNow, h.writtenSummary?.fetchedAt)
+    }
+
+    @Test
+    fun run_doesNotWriteFetchedAtBeforeScheduleState() = runBlocking {
+        val h = harness()
+        h.coordinator.runOnce(Trigger.SCHEDULED)
+        val successWriteIndex = h.events.indexOfLast { it == "store.update" }
+        val flowWriteIndex = h.events.indexOf("flow.write")
+        assertTrue("lastSuccessAt 必须先于 fetchedAt", successWriteIndex < flowWriteIndex)
+    }
+
+    @Test
+    fun skip_offline_writesNothing_andNeverPosts() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(3)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(2)),
+            failStreak = 2,
+            nextEligibleAt = baseNow.plus(Duration.ofMinutes(30)),
+        )
+        val h = harness(initial = initial, online = false)
+
+        assertEquals(RunReport.Skipped(Reason.OFFLINE), h.coordinator.runOnce(Trigger.SCHEDULED))
+
+        // Skip 零写：没有任何 update，四字段与 POST 计数均不变（N3 / N9）
+        assertEquals(0, h.store.updateCalls)
+        assertTrue(h.store.updates.isEmpty())
+        assertTrue(h.events.isEmpty())
+        assertEquals(0, h.posts)
+        val after = h.store.load()
+        assertEquals(initial.lastAttemptAt, after.lastAttemptAt)
+        assertEquals(initial.lastSuccessAt, after.lastSuccessAt)
+        assertEquals(initial.failStreak, after.failStreak)
+        assertEquals(initial.nextEligibleAt, after.nextEligibleAt)
+    }
+
+    @Test
+    fun skip_debounced_insideThirtySeconds_writesNothing() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofSeconds(10)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(1)),
+        )
+        val h = harness(initial = initial)
+
+        assertEquals(RunReport.Skipped(Reason.DEBOUNCED), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertEquals(0, h.store.updateCalls)
+        assertEquals(0, h.posts)
+        assertEquals(initial.lastSuccessAt, h.store.load().lastSuccessAt)
+    }
+
+    @Test
+    fun x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(2)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(2)),
+            failStreak = 1,
+            nextEligibleAt = baseNow.plus(Duration.ofHours(1)),
+        )
+        val h = harness(initial = initial, outcome = ApiOutcome.AuthX201)
+
+        // 退避窗口内只有 MANUAL 过闸（PLAN §7.2 表）；X201 正是在这种「带着退避出网」时退出退避
+        val report = h.coordinator.runOnce(Trigger.MANUAL)
+        assertTrue(report is RunReport.Failed)
+
+        val after = h.store.load()
+        assertEquals(baseNow, after.lastAttemptAt)   // Gate 写入的这一次出网时刻，不回滚
+        assertEquals(1, after.failStreak)            // 本次不 +1（不计数）
+        assertNull(after.nextEligibleAt)             // 退出已有退避窗口
+        assertTrue(after.needsReimport)
+        assertTrue(after.reimportPrompted)
+        assertEquals(1, h.notifier.reimportEntries)
+
+        // 处理 X201 本身不再推进 lastAttemptAt：此后每次写入都保持 Gate 写入值
+        assertTrue(h.store.updates.drop(1).all { it.lastAttemptAt == baseNow })
+
+        val second = h.coordinator.runOnce(Trigger.SCHEDULED)
+        assertEquals(RunReport.Skipped(Reason.NEEDS_REIMPORT), second)
+        assertEquals(baseNow, h.store.load().lastAttemptAt)
+        assertEquals(1, h.notifier.reimportEntries)  // 只提示一次
+    }
+
+    @Test
+    fun request_manualInQuietHours_enqueues_butScheduledDoesNot() = runBlocking {
+        // 00:30 CST：静默期内
+        val quietNow = Instant.parse("2026-02-28T16:30:00Z")
+        val h = harness(now = quietNow)
+
+        h.coordinator.request(Trigger.SCHEDULED)
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertEquals(0, h.store.updateCalls)   // 静默期 Skip 零写（N1 / N9）
+
+        h.coordinator.request(Trigger.MANUAL)
+        assertEquals(listOf(Trigger.MANUAL), h.enqueuer.onceRequests)
+    }
+
+    @Test
+    fun request_neverPostsDirectly_onlyEnqueues() = runBlocking {
+        val h = harness()
+        h.coordinator.request(Trigger.SCHEDULED)
+        assertEquals(0, h.posts)
+        assertEquals(listOf(Trigger.SCHEDULED), h.enqueuer.onceRequests)
+    }
+
+    @Test
+    fun success_clearsBackoffAndFailStreak() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(2)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(2)),
+            failStreak = 3,
+            nextEligibleAt = baseNow.minus(Duration.ofMinutes(1)),
+        )
+        val h = harness(initial = initial)
+
+        assertEquals(RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+        val after = h.store.load()
+        assertEquals(0, after.failStreak)
+        assertNull(after.nextEligibleAt)
+        assertEquals(baseNow, after.lastSuccessAt)
+        assertFalse(after.needsReimport)
+    }
+
+    @Test
+    fun failure_incrementsStreak_andKeepsLastSuccess() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(2)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(2)),
+        )
+        val h = harness(initial = initial, outcome = ApiOutcome.HttpError(500, "HTTP 500"))
+
+        assertTrue(h.coordinator.runOnce(Trigger.SCHEDULED) is RunReport.Failed)
+        val after = h.store.load()
+        assertEquals(1, after.failStreak)
+        assertEquals(baseNow.plus(Duration.ofMinutes(15)), after.nextEligibleAt)
+        assertEquals(initial.lastSuccessAt, after.lastSuccessAt)   // 失败不覆盖上次成功
+        assertNull(h.writtenSummary)                               // 不写 UI 镜像
+    }
+
+    // ---- 支架 ----
+
+    private class Harness(
+        val coordinator: RefreshCoordinator,
+        val store: RecordingStore,
+        val enqueuer: RecordingEnqueuer,
+        val notifier: RecordingNotifier,
+        val events: MutableList<String>,
+        var posts: Int = 0,
+        var stateAtPost: ScheduleState = ScheduleState(),
+        var writtenSummary: FlowSummary? = null,
+    )
+
+    private class FakeClock(private val fixed: Instant) : AppClock {
+        override fun now(): Instant = fixed
+    }
+
+    private class FakeCredentials(private val credential: AuthCredential) : CredentialRepository {
+        override suspend fun read(): AuthCredential = credential
+        override suspend fun write(credential: AuthCredential) = Unit
+        override suspend fun clear() = Unit
+    }
+
+    private class RecordingApi(
+        private val events: MutableList<String>,
+        private val outcome: ApiOutcome,
+        private val onQuery: suspend () -> Unit,
+    ) : TelecomApi {
+        override suspend fun query(credential: AuthCredential, now: Instant): ApiOutcome {
+            events += "api.query"
+            onQuery()
+            return outcome
+        }
+    }
+
+    private class RecordingStore(
+        private val inner: ScheduleStateRepository,
+        private val events: MutableList<String>,
+    ) : ScheduleStateRepository {
+        val updates = mutableListOf<ScheduleState>()
+        var updateCalls = 0
+
+        override suspend fun load(): ScheduleState = inner.load()
+
+        override suspend fun update(transform: (ScheduleState) -> ScheduleState): ScheduleState {
+            events += "store.update"
+            updateCalls += 1
+            val next = inner.update(transform)
+            updates += next
+            return next
+        }
+
+        override suspend fun recoverIfNeeded(): ScheduleState = inner.recoverIfNeeded()
+
+        override suspend fun markAuthCorrupted(): ScheduleState = inner.markAuthCorrupted()
+    }
+
+    private class RecordingEnqueuer : RefreshEnqueuer {
+        val onceRequests = mutableListOf<Trigger>()
+        val periodicRequests = mutableListOf<Duration>()
+
+        override fun enqueueOnce(trigger: Trigger) {
+            onceRequests += trigger
+        }
+
+        override fun ensurePeriodic(interval: Duration) {
+            periodicRequests += interval
+        }
+    }
+
+    private class RecordingNotifier(private val events: MutableList<String>) : RefreshNotifier {
+        var reimportEntries = 0
+        var updates = 0
+        var cancels = 0
+
+        override fun update(summary: FlowSummary, enabled: Boolean, now: Instant) {
+            events += "notify.update"
+            updates += 1
+        }
+
+        override fun showReimportEntry() {
+            events += "notify.reimport"
+            reimportEntries += 1
+        }
+
+        override fun cancel() {
+            cancels += 1
+        }
+    }
+
+    private suspend fun harness(
+        initial: ScheduleState = ScheduleState(),
+        now: Instant = baseNow,
+        online: Boolean = true,
+        outcome: ApiOutcome = successOutcome(),
+    ): Harness {
+        val active = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = active
+        file = File(folder.newFolder(), "schedule.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = active, produceFile = { file })
+        val realStore = ScheduleStateStore(dataStore = dataStore, credentialImportId = { IMPORT_ID })
+        realStore.update { initial }   // 落初始状态；业务写点计数在建完 RecordingStore 后从 0 开始
+
+        val events = mutableListOf<String>()
+        val store = RecordingStore(realStore, events)
+        val enqueuer = RecordingEnqueuer()
+        val notifier = RecordingNotifier(events)
+        lateinit var harness: Harness
+
+        val api = RecordingApi(events, outcome) {
+            harness.posts += 1
+            harness.stateAtPost = store.load()
+        }
+        val coordinator = RefreshCoordinator(
+            credentials = FakeCredentials(credential(now)),
+            scheduleStore = store,
+            api = api,
+            enqueuer = enqueuer,
+            notifier = notifier,
+            writeSummary = { summary ->
+                events += "flow.write"
+                harness.writtenSummary = summary
+            },
+            rescheduleAlarm = { events += "alarm.schedule" },
+            online = { online },
+            clock = FakeClock(now),
+        )
+        harness = Harness(coordinator, store, enqueuer, notifier, events)
+        return harness
+    }
+
+    private fun credential(now: Instant): AuthCredential = AuthCredential(
+        phone = "13800000000",
+        token = "test-token",
+        provinceCode = "100",
+        cityCode = "100",
+        clientType = "test-client",
+        userAgent = "test-agent",
+        consts = RequestConsts(source = "s", sourcePassword = "p", shopId = "1"),
+        at = now,
+        importedAt = now,
+        importId = IMPORT_ID,
+    )
+
+    private fun successOutcome(): ApiOutcome.Success {
+        val payload = """
+            {"responseData":{"resultCode":"0000","data":{
+              "flowInfo":{"commonFlow":{"used":"1GB","balance":"2GB"}}
+            }}}
+        """.trimIndent()
+        return ApiOutcome.Success(Json.parseToJsonElement(payload) as JsonObject)
+    }
+
+    private companion object {
+        const val IMPORT_ID = "import-1"
+    }
+}
