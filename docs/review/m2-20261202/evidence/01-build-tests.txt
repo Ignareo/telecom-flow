@@ -1,0 +1,16 @@
+### 快照 git archive b4af9df（工程目录改名 proj-m2）
+### assembleDebug --rerun-tasks
+[Incubating] Problems report is available at: file://<repo>/docs/review/m2-20261202/verify/snap-b4af9df/proj-m2/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 5s
+38 actionable tasks: 38 executed
+ASSEMBLE_EXIT=0
+
+### 全量 testDebugUnitTest
+> Task :app:compressDebugUnitTestJavaRes FROM-CACHE
+> Task :app:extractDebugUnitTestJavaRes
+> Task :app:testDebugUnitTest
+
+BUILD SUCCESSFUL in 1s
+27 actionable tasks: 4 executed, 3 from cache, 20 up-to-date
+TEST_EXIT=0

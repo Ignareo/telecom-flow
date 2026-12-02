@@ -1,0 +1,15 @@
+{
+  "schedule": {
+    "acknowledgedImportId": "0c0be8d3-34bc-4c63-99ee-91c334ab502d",
+    "baseIntervalMinutes": 15,
+    "exactAlarmEnabled": false,
+    "failStreak": 0,
+    "lastAttemptAt": "2026-12-02T13:47:51.841325Z",
+    "lastSuccessAt": "2026-12-02T13:47:51.841325Z",
+    "needsReimport": false,
+    "nextAlarmAt": "2026-12-02T14:02:51.841325Z",
+    "notificationsEnabled": true,
+    "quietHoursEnabled": true,
+    "reimportPrompted": false
+  }
+}
