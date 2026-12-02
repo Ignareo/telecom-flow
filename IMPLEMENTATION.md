@@ -164,7 +164,6 @@ androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "a
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ```
@@ -760,6 +759,11 @@ data class FlowSummary(
     val specialUsedKb: Long?,
     val specialBalanceKb: Long?,
     val smsLeft: Int?,                      // null = 运营商未提供
+    // PLAN v1.4 口径：语音主显示取「通用语音」，欠费取 arrear；四个新字段全部可空默认 null（旧数据反序列化不崩）
+    val arrearYuan: String? = null,
+    val voiceGeneralBalanceMin: Int? = null,
+    val voiceGeneralUsedMin: Int? = null,
+    val voiceDedicatedBalanceMin: Int? = null,
     val items: List<FlowItem>,
     @Serializable(with = InstantIso8601Serializer::class) val fetchedAt: Instant,   // UI 镜像，不参与闸门
 ) {
@@ -1856,6 +1860,7 @@ import java.time.Instant
 object FlowParser {
 
     private val SIZE_REGEX = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|MB|KB|B)?", RegexOption.IGNORE_CASE)
+    private val MINUTE_REGEX = Regex("([0-9]+)")
 
     fun parse(root: JsonObject, phone: String, fetchedAt: Instant): FlowSummary? {
         val responseData = root["responseData"] as? JsonObject ?: return null
@@ -1872,6 +1877,20 @@ object FlowParser {
             ?.mapNotNull { (it as? JsonObject)?.let(::toItem) }
             ?: emptyList()
 
+        // PLAN v1.4：语音主口径 = voiceBars 里标题含「通用」的条目；合计值只做回退与保留
+        val voiceRoot = data.obj("voiceInfo")
+        val voiceBars = (voiceRoot?.get("voiceBars") as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { it as? JsonObject } ?: emptyList()
+        val generalBar = voiceBars.firstOrNull { it.str("title")?.contains("通用") == true }
+        val dedicatedBar = voiceBars.firstOrNull { it.str("title")?.contains("专用") == true }
+        val voiceGeneralBalanceMin = parseMinutes(generalBar?.str("rightTitleHh")) ?: voiceInfo?.int("balance")
+        val voiceGeneralUsedMin = parseMinutes(generalBar?.str("leftTitleHh")) ?: voiceInfo?.int("used")
+        val voiceDedicatedBalanceMin = parseMinutes(dedicatedBar?.str("rightTitleHh"))
+
+        // PLAN v1.4：欠费 arrear 非空优先，空/缺回落 balance
+        val plainBalance = balanceInfo?.str("balance")
+        val arrearYuan = balanceInfo?.str("arrear")?.takeIf { it.isNotBlank() } ?: plainBalance
+
         return FlowSummary(
             phone = phone,
             balanceYuan = balanceInfo?.str("balance"),
@@ -1887,6 +1906,10 @@ object FlowParser {
             specialUsedKb = specialAmount?.long("used"),
             specialBalanceKb = specialAmount?.long("balance"),
             smsLeft = data.obj("smsInfo")?.int("left"),
+            arrearYuan = arrearYuan,
+            voiceGeneralBalanceMin = voiceGeneralBalanceMin,
+            voiceGeneralUsedMin = voiceGeneralUsedMin,
+            voiceDedicatedBalanceMin = voiceDedicatedBalanceMin,
             items = items,
             fetchedAt = fetchedAt,
         )
@@ -1923,6 +1946,12 @@ object FlowParser {
         )
     }
 
+    /** 分钟文案换算：`"6002分钟"` → 6002；空串/无数字 → null（不落 0）。 */
+    fun parseMinutes(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        return MINUTE_REGEX.find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
     /** 文案单位换算：KB/MB/GB/TB 大小写不敏感，1 MB = 1024 KB；无后缀按 KB。 */
     fun parseSizeKb(text: String?): Long? {
         if (text.isNullOrBlank()) return null
@@ -1942,11 +1971,15 @@ object FlowParser {
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+    /**
+     * 真实响应里 KB / 分钟数都是**字符串**（`"used":"7577570"`），空串 `""` 表示运营商没给值。
+     * 因此接受「数字字面量」与「数字字符串」两种形态；空串/非数字/null 一律 null（N10：禁止 0 兜底）。
+     */
     private fun JsonObject.int(key: String): Int? =
-        (this[key] as? JsonPrimitive)?.takeIf { it.isString == false }?.content?.toIntOrNull()
+        (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.toIntOrNull()
 
     private fun JsonObject.long(key: String): Long? =
-        (this[key] as? JsonPrimitive)?.takeIf { it.isString == false }?.content?.toLongOrNull()
+        (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.toLongOrNull()
 
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 }
@@ -3346,6 +3379,8 @@ private fun ForecastCard(forecast: ForecastState?) {
 | 接口明确给 `0` | `0`（数字零） | `commonTotalKb == 0` → 进度 / usagePct / 偏差全部「—」；预测区「按量计费/不限量，无预测」 |
 | 正常值 | 原值 | 按 §7 计算 |
 | `commonOverKb > 0` | 原值 | 状态恒为「已超量」（N13），不显示偏差 |
+| 欠费（PLAN v1.4） | `arrearYuan` 原样（如 `5175.10`） | 商家官方口径一致，显示「5175.1 元」；`null` → 「—」 |
+| 语音（PLAN v1.4） | `voiceGeneralBalanceMin`（通用语音，如 6002） | 主显示取通用语音；`voiceDataInfo.balance`（合计 8002）只作回退与明细 |
 
 ### 6.3 导入页（粘贴、即时校验、剪贴板全等才清）
 
@@ -4133,6 +4168,8 @@ sequenceDiagram
 | N11 | 早触发三例：`now = lastSuccessAt+baseInterval-3 s` → `Run`；`-6 s` → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变；`lastAttemptAt = now+1 h`（非静默期）→ `Run`；三例重排后 `nextAlarmAt ≥ now+MIN_ALARM_LEAD`，`dumpsys alarm` 仅一条本应用条目 | `alarm.AlarmCandidateTest#minLeadFloorAndSkew` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.alarm.AlarmCandidateTest.minLeadFloorAndSkew"` |
 | N12 | 不启动 Activity 时 `ScheduleStateStore.load()` 内部完成恢复（`needsReimport` 被复位、`acknowledgedImportId` 更新） | `device.BackgroundRecoveryTest#recoveryRunsWithoutActivity` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.BackgroundRecoveryTest` |
 | N13 | `commonOverKb > 0` 时恒 `OVER`（即使 `commonTotalKb == null`），`deviation == null`，不抛异常 | `plan.PlanCalculatorTest#overTakesPrecedence` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.overTakesPrecedence"` |
+| S18（v1.4） | 语音主口径取通用：真实 fixture → `voiceGeneralBalanceMin=6002`、`voiceDedicatedBalanceMin=2000`、`voiceBalanceMin`（合计）仍 `8002`；删掉「通用」条目 → 回落合计；`"0"` 读成 0、`""` 读成 null | `data.FlowParserTest#realFixture_numericStringsParsed_emptyAndMissingAreNull` / `#voiceBars_withoutGeneral_fallsBackToVoiceDataInfo` / `#literalZeroString_isZero_notNull` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.FlowParserTest"` |
+| S19（v1.4） | 欠费取 arrear：`arrear="5175.10"` 优先于 `balance="0.00"`；arrear 缺失/空串 → 回落 `balance`；旧 JSON（无新键）反序列化不崩且新字段为 null | `data.FlowParserTest#arrear_missingOrEmpty_fallsBackToBalance` / `data.FlowSummaryCompatTest#oldFlowJson_withoutNewFields_decodesWithNulls` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.*"` |
 
 `S17` / `N11` 配套的两个断言方向：**闸门侧**用 `SCHEDULED_SKEW` 容忍 5 秒内的提前投递（`-3 s` → `Run`，避免早触发被判 `TOO_SOON` 而空转一个周期；`-6 s` 超出容差 → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变）；**排程侧**用 `MIN_ALARM_LEAD` 保证候选不落在过去（`nextAlarmCandidate` 末尾的 `maxOf(候选, now + MIN_ALARM_LEAD)`）。`lastAttemptAt = now + 1 h`（非静默期注入，如 14:00）时 `clockRewound` 守卫生效 → `Run`，与上面两例一起构成 N11 的三例。两条都在上表各有一行。
 
@@ -4202,10 +4239,10 @@ python3 tools/pb_state.py /tmp --field lastAttemptAt # 只取值，便于前后 
 
 | 症状 | 断言 | 守卫条件 | 关联任务 |
 |---|---|---|---|
-| <现象，如「通知关后又被重建」> | <可断言的状态，如 `dumpsys notification` 活动段无本应用条目> | <前置条件，如通知开关=关且刷新成功一次> | <task id / bug 编号> |
-| <现象> | <断言> | <守卫条件> | <task id> |
+| 首页「剩余通用语音」显示 8002（合计）而不是官方 6002 | `voiceGeneralBalanceMin == 6002` 且 `voiceBalanceMin == 8002`（真实 fixture） | `voiceBars` 里存在标题含「通用」的条目；官方小程序主界面同屏对账 | task-8（v1.4 口径） |
+| 首页「当前欠费」显示 0.00 而不是 5175.1 | `arrearYuan == "5175.10"`（`balance="0.00"` 只作原值保留） | `indexBalanceDataInfo.arrear` 非空；官方小程序主界面同屏对账 | task-8（v1.4 口径） |
 
-M1 起每条修复追加一行（症状 / 断言 / 守卫条件 / 关联任务）；首条真实记录写入后删除这两行模板。
+每条修复追加一行（症状 / 断言 / 守卫条件 / 关联任务）。
 
 ---
 

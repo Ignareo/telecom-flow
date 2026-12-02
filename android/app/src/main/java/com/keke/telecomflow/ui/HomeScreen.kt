@@ -63,6 +63,18 @@ fun HomeScreen(
                         text = "已用 ${summary?.commonUsedKb.gbText()} / 更新时间 ${summary?.fetchedAt.agoText(Instant.now())}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    Text(
+                        text = "剩余通用语音 ${summary?.voiceGeneralBalanceMin.minuteText()}" +
+                            " ／ 已用 ${summary?.voiceGeneralUsedMin.minuteText()}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "当前欠费 ${summary?.arrearYuan.yuanText()}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    summary?.voiceDedicatedBalanceMin?.let {
+                        Text("专用语音剩余 ${it.minuteText()}", style = MaterialTheme.typography.bodySmall)
+                    }
                     summary?.let { Text("号码 ${it.phone}", style = MaterialTheme.typography.bodySmall) }
                 }
             }

@@ -59,6 +59,13 @@ data class FlowSummary(
     val specialUsedKb: Long?,
     val specialBalanceKb: Long?,
     val smsLeft: Int?,                      // null = 运营商未提供
+    /** 当前欠费（PLAN §5.3 修订 v1.4）：`indexBalanceDataInfo.arrear` 非空优先，否则回落 `balance`。 */
+    val arrearYuan: String? = null,
+    /** 通用语音剩余/已用（分钟）：`voiceInfo.voiceBars` 中标题含「通用」的条目；无则回落合计值。 */
+    val voiceGeneralBalanceMin: Int? = null,
+    val voiceGeneralUsedMin: Int? = null,
+    /** 专用语音剩余（分钟）：`voiceBars` 中标题含「专用」的条目，UI 明细单列。 */
+    val voiceDedicatedBalanceMin: Int? = null,
     val items: List<FlowItem>,
     @Serializable(with = InstantIso8601Serializer::class) val fetchedAt: Instant,   // UI 镜像，不参与闸门
 ) {

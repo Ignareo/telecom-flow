@@ -14,6 +14,7 @@ import java.time.Instant
 object FlowParser {
 
     private val SIZE_REGEX = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|MB|KB|B)?", RegexOption.IGNORE_CASE)
+    private val MINUTE_REGEX = Regex("([0-9]+)")
 
     fun parse(root: JsonObject, phone: String, fetchedAt: Instant): FlowSummary? {
         val responseData = root["responseData"] as? JsonObject ?: return null
@@ -30,6 +31,21 @@ object FlowParser {
             ?.mapNotNull { (it as? JsonObject)?.let(::toItem) }
             ?: emptyList()
 
+        // 语音口径（PLAN §5.3 修订 v1.4）：主显示取 voiceBars 里「通用」那条，合计值只做回退与保留。
+        val voiceRoot = data.obj("voiceInfo")
+        val voiceBars = (voiceRoot?.get("voiceBars") as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?: emptyList()
+        val generalBar = voiceBars.firstOrNull { it.str("title")?.contains("通用") == true }
+        val dedicatedBar = voiceBars.firstOrNull { it.str("title")?.contains("专用") == true }
+        val voiceGeneralBalanceMin = parseMinutes(generalBar?.str("rightTitleHh")) ?: voiceInfo?.int("balance")
+        val voiceGeneralUsedMin = parseMinutes(generalBar?.str("leftTitleHh")) ?: voiceInfo?.int("used")
+        val voiceDedicatedBalanceMin = parseMinutes(dedicatedBar?.str("rightTitleHh"))
+
+        // 欠费口径（PLAN §5.3 修订 v1.4）：arrear 非空优先，空/缺回落 balance；两者都原样保留。
+        val plainBalance = balanceInfo?.str("balance")
+        val arrearYuan = balanceInfo?.str("arrear")?.takeIf { it.isNotBlank() } ?: plainBalance
+
         return FlowSummary(
             phone = phone,
             balanceYuan = balanceInfo?.str("balance"),
@@ -45,6 +61,10 @@ object FlowParser {
             specialUsedKb = specialAmount?.long("used"),
             specialBalanceKb = specialAmount?.long("balance"),
             smsLeft = data.obj("smsInfo")?.int("left"),
+            arrearYuan = arrearYuan,
+            voiceGeneralBalanceMin = voiceGeneralBalanceMin,
+            voiceGeneralUsedMin = voiceGeneralUsedMin,
+            voiceDedicatedBalanceMin = voiceDedicatedBalanceMin,
             items = items,
             fetchedAt = fetchedAt,
         )
@@ -81,6 +101,12 @@ object FlowParser {
         )
     }
 
+    /** 分钟文案换算：`"6002分钟"` → 6002；无数字/空串 → null（不得落 0）。 */
+    fun parseMinutes(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        return MINUTE_REGEX.find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
     /** 文案单位换算：KB/MB/GB/TB 大小写不敏感，1 MB = 1024 KB；无后缀按 KB。 */
     fun parseSizeKb(text: String?): Long? {
         if (text.isNullOrBlank()) return null
@@ -100,11 +126,15 @@ object FlowParser {
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+    /**
+     * 真实响应里 KB / 分钟数都是**字符串**（如 `"used":"7577570"`），空串 `""` 表示运营商没给值。
+     * 因此这里接受「数字字面量」与「数字字符串」两种形态，空串/非数字/null 一律 null（N10：禁止 0 兜底）。
+     */
     private fun JsonObject.int(key: String): Int? =
-        (this[key] as? JsonPrimitive)?.takeIf { it.isString == false }?.content?.toIntOrNull()
+        (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.toIntOrNull()
 
     private fun JsonObject.long(key: String): Long? =
-        (this[key] as? JsonPrimitive)?.takeIf { it.isString == false }?.content?.toLongOrNull()
+        (this[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.toLongOrNull()
 
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 }

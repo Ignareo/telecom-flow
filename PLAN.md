@@ -1,5 +1,6 @@
 # 电信流量助手（Android 原生）—— 项目计划
-> 版本 v1.3 · 2026-12-02
+> 版本 v1.4 · 2026-12-02
+> **v1.4 修订**：语音主口径改为「通用语音」（`voiceBars` 中标题含「通用」的条目），欠费改为 `arrear` 优先（§5.3）；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§8、§9）。
 > 目标设备：Android 17 / vivo OriginOS 7（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
 > 调度前提：全链路不使用前台服务（FGS = 0），刷新由 alarm + WorkManager 驱动（§7.2）
@@ -142,8 +143,10 @@ fun shift(s: String, delta: Int = 2): String =
      "specialAmount": {"used":KB,"balance":KB},
      "flowList":[{"title":"...","leftTitle":"...","leftTitleHh":"10.14GB",
                   "rightTitle":"...","rightTitleHh":"...","rightTitleEnd":"..."}]},
-   "voiceInfo":   {"voiceDataInfo":{"used":分,"balance":分,"total":分}},
-   "balanceInfo": {"indexBalanceDataInfo":{"balance":"元"}}}}}
+   "voiceInfo":   {"voiceDataInfo":{"used":分,"balance":分,"total":分},
+                   "voiceBars":[{"title":"国内通用语音","leftTitle":"已用","leftTitleHh":"0分钟",
+                                 "rightTitle":"剩余","rightTitleHh":"6002分钟","rightTitleEnd":"/6002分钟"}]},
+   "balanceInfo": {"indexBalanceDataInfo":{"balance":"元","arrear":"元"}}}}}
 ```
 解析规则（硬约束）：
 
@@ -151,8 +154,9 @@ fun shift(s: String, delta: Int = 2): String =
 |---|---|
 | 剩余流量 | 一律取接口 `balance`（KB）。`commonFlow` **没有** `total`，禁止用 `total - used` 反推剩余 |
 | 总流量 | `totalAmount` 的 `used` / `balance` / `over` 与 `specialAmount` 的 `used` / `balance` 原样落到模型（§8）；进度条需要通用总量时才用 `commonUsedKb + commonBalanceKb` 派生，该派生值不落盘 |
-| 余额 | `balanceInfo.indexBalanceDataInfo.balance` 是**字符串**（元）。按 String 原样存，比较/计算转 Long 分；**不用 `Double`** |
-| 语音 | `voiceDataInfo` 为分钟整数，`used` / `balance` / `total` 全部保留 |
+| 余额 / 欠费（v1.4） | `balanceInfo.indexBalanceDataInfo.balance` 是**字符串**（元），按 String 原样存为 `balanceYuan`；**欠费口径取 `arrear`**：非空优先落 `arrearYuan`，空/缺回落 `balance`。比较/计算转 Long 分；**不用 `Double`** |
+| 语音（v1.4） | **主口径 = 通用语音**：`voiceInfo.voiceBars` 中标题含「通用」的条目，`rightTitleHh` → `voiceGeneralBalanceMin`、`leftTitleHh` → `voiceGeneralUsedMin`（解析「6002分钟」这类文案为分钟整数）；不存在「通用」条目时回落 `voiceDataInfo.balance` / `used`。标题含「专用」的条目 → `voiceDedicatedBalanceMin`（明细单列） |
+| 语音合计 | `voiceDataInfo` 的 `used` / `balance` / `total` 全部保留为合计值（`voiceUsedMin` / `voiceBalanceMin` / `voiceTotalMin`），**不覆盖**主口径；真实数据里合计 = 通用 + 专用（如 8002 = 6002 + 2000） |
 | `flowList` | `leftTitle` / `rightTitle` 多组合（已用+剩余 / 超出 / 达量降速），按 §8 的四分支处理，无法识别的条目保留原文或跳过，**不编造数值** |
 | 字段缺失 | 接口未返回的节点一律落 `null`（模型字段可空），**禁止用 0 兜底**；0 表示「接口明确给了 0」，与 null 在 UI 与公式中语义不同（§8、N10） |
 
@@ -495,6 +499,10 @@ data class FlowSummary(
     val totalAmountUsedKb: Long?, val totalAmountBalanceKb: Long?, val totalAmountOverKb: Long?,
     val specialUsedKb: Long?, val specialBalanceKb: Long?,
     val smsLeft: Int?,                       // null = 运营商未提供（V2）
+    val arrearYuan: String? = null,          // v1.4：欠费，arrear 非空优先，回落 balance；旧数据无此键 → null
+    val voiceGeneralBalanceMin: Int? = null, // v1.4：通用语音剩余（voiceBars「通用」条），无则回落 voiceBalanceMin
+    val voiceGeneralUsedMin: Int? = null,    // v1.4：通用语音已用
+    val voiceDedicatedBalanceMin: Int? = null, // v1.4：专用语音剩余（明细单列）
     val items: List<FlowItem>,
     val fetchedAt: Instant                   // UI 展示镜像；调度真源是 ScheduleState.lastSuccessAt
 ) {
@@ -570,7 +578,7 @@ data class DailySnapshot(
 **首页**
 
 - 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x 天 · 日均可用 y MB」；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）
-- 次级卡片：余额、语音剩余、短信剩余、套餐总量（`totalAmount`：已用 / 派生总量），未知显示「—」；流量包明细列表（通用 / 专用 / 定向，各自已用-剩余/总量，`null` 字段显示「—」）
+- 次级卡片：**当前欠费（取 `arrearYuan`，官方显示 5175.1元）**、**剩余通用语音（取 `voiceGeneralBalanceMin`，官方显示 6002分钟）**、专用语音（有则单列）、余额原值、短信剩余、套餐总量（`totalAmount`：已用 / 派生总量），未知显示「—」；流量包明细列表（通用 / 专用 / 定向，各自已用-剩余/总量，`null` 字段显示「—」）
 - 底部：上次更新时间（「xx 分钟前」，取 `fetchedAt`）+ 手动刷新按钮；顶部横幅（条件出现）：通知关闭 / 通知权限被拒 / token 失效需重导入 / 数据过期
 
 **小组件交互：两个热区（不设独立详情页：首页即全量信息，第三个入口只会带来状态不同步）**
