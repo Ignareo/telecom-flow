@@ -3930,10 +3930,14 @@ package com.keke.telecomflow.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionRunCallback
@@ -3942,7 +3946,6 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
-import androidx.glance.layout.defaultWeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
@@ -3950,16 +3953,20 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.glance.action.actionStartActivity
 import com.keke.telecomflow.MainActivity
 import com.keke.telecomflow.R
 import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.ui.agoText
 import com.keke.telecomflow.ui.gbText
+import java.time.Instant
 
+/**
+ * 桌面小组件（2×1 / 4×1 共用一套布局，靠 `targetCellWidth/Height` 拉伸）。
+ *
+ * 只读 `FlowStore` 缓存：断网时保留上次值，组件自己**不出网**、不读 `ScheduleState`。
+ * 两个热区：主体 → 打开 App；右上图标 → 静默 `MANUAL`（`actionRunCallback`，不启动 Activity）。
+ */
 class FlowWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -3969,42 +3976,51 @@ class FlowWidget : GlanceAppWidget() {
     }
 }
 
+/**
+ * 布局刻意**不做嵌套热区**：整卡外层不挂 clickable，否则子热区（刷新键）在部分启动器上
+ * 会被父级 action 吃掉，点刷新键就变成打开 App。主体与刷新键是两个平级可点区域：
+ * - 左侧 Column → `actionStartActivity<MainActivity>()`（打开 App）
+ * - 右侧 Image  → `actionRunCallback<WidgetRefreshCallback>()`（静默 MANUAL，不启动 Activity）
+ */
 @Composable
 private fun FlowWidgetContent(summary: FlowSummary?) {
-    Column(
-        // 热区 1：卡片主体 → 打开 App 首页
+    Row(
         modifier = GlanceModifier.fillMaxSize()
             .background(ColorProvider(Color(0xFF101418)))
-            .padding(12.dp)
-            .clickable(actionStartActivity<MainActivity>()),
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
-                    text = "剩余通用流量",
-                    style = TextStyle(fontSize = 12.sp, color = ColorProvider(Color(0xFFB0B8C0))),
-                )
-                Text(
-                    text = summary?.commonBalanceKb.gbText(),
-                    style = TextStyle(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ColorProvider(Color(0xFFFFFFFF)),
-                    ),
-                )
-                Text(
-                    text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
-                    style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
-                )
-            }
-            // 热区 2：右上刷新图标 → MANUAL 静默刷新（actionRunCallback 不打开 App、不闪屏）
-            Image(
-                provider = ImageProvider(R.drawable.ic_refresh),
-                contentDescription = "刷新",
-                modifier = GlanceModifier.size(24.dp)
-                    .clickable(actionRunCallback<WidgetRefreshCallback>()),
+        // 热区 1：左侧信息区 → 打开 App 首页（不覆盖右侧图标）
+        Column(
+            // 只占权重宽度，不用 fillMaxSize：否则几何上与右侧图标重叠，点击会被主体热区吃掉
+            modifier = GlanceModifier.defaultWeight()
+                .clickable(actionStartActivity<MainActivity>()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "剩余通用流量",
+                style = TextStyle(fontSize = 12.sp, color = ColorProvider(Color(0xFFB0B8C0))),
+            )
+            Text(
+                text = summary?.commonBalanceKb.gbText(),
+                style = TextStyle(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ColorProvider(Color(0xFFFFFFFF)),
+                ),
+            )
+            Text(
+                text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
+                style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
             )
         }
+        // 热区 2：右上刷新键 → 静默 MANUAL（actionRunCallback 不会启动 Activity）
+        Image(
+            provider = ImageProvider(R.drawable.ic_refresh),
+            contentDescription = "刷新",
+            modifier = GlanceModifier.size(24.dp)
+                .clickable(actionRunCallback<WidgetRefreshCallback>()),
+        )
     }
 }
 ```
@@ -4040,10 +4056,11 @@ import android.content.Context
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.updateAll
 import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.worker.Trigger
 
-/** 组件刷新键：走 MANUAL（静默，不打开 App）；同时保留广播入口给通知 action 复用。 */
+/** 组件刷新键：走 `MANUAL` 入队（静默，不打开 App），闸门与落盘顺序由 Coordinator 统一负责。 */
 class WidgetRefreshCallback : ActionCallback {
 
     override suspend fun onAction(
@@ -4052,12 +4069,33 @@ class WidgetRefreshCallback : ActionCallback {
         parameters: ActionParameters,
     ) {
         val graph = (context.applicationContext as TelecomFlowApp).graph
+        // 只入队 MANUAL：actionRunCallback 本身不启动 Activity（不闪屏）。
+        // 刷新完成由 Worker 成功路径的 `updateWidgets()` 落盘；这里在请求后补一次渲染，
+        // 让「上次更新」文案立刻反映本次触发，即使入队被 KEEP 合并也不会看起来没响应。
         graph.refreshCoordinator.request(Trigger.MANUAL)
+        try {
+            FlowWidget().updateAll(context)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "刷新键触发后重绘组件失败（保留上次值）", e)
+        }
+    }
+
+    private companion object {
+        const val TAG = "WidgetRefreshCallback"
     }
 }
 ```
 
-`updateAll()` 的触发点唯一：`RefreshCoordinator.handleSuccess()` 末尾（§5.4）。组件本身不出网、不读 `ScheduleState`，只读 `FlowSummary` 缓存；断网时保留上次值。2×1 与 4×1 共用同一布局，靠 `targetCellWidth/Height` + `minResizeWidth/Height` 让系统拉伸；`widget_label` / `widget_description` 放在 `res/values/strings.xml`，`ic_refresh` 是自绘 24dp vector（不引扩展图标包）。
+**双热区落地约束（真机实测踩坑，改布局前必读）**：斥候区不能重叠。`Row` 里给左侧内容列写
+`fillMaxSize()` 会**无视 weight 占满整行宽度**，与右侧刷新图标几何重叠；vivo 启动器把重叠区的点击
+派发给先绘制/父级节点，表现就是「点刷新键直接打开 App」。当前实现用 `defaultWeight()`（不带
+`fillMaxSize`）+ 平级 `Image`，真机实测两个热区互不吃掉：点主体 → `MainActivity` 前台；
+点刷新图标 → 前台仍是启动器、无 `START u0` 日志，而 `lastAttemptAt` 正常推进。
+
+`updateAll()` 的触发点唯一：`RefreshCoordinator.handleSuccess()` 末尾（§5.4），另加刷新键回调内补一次
+重绘（只读缓存，不触发网络、不启动 Activity）。组件本身不出网、不读 `ScheduleState`，只读 `FlowSummary` 缓存；断网时保留上次值。2×1 与 4×1 共用同一布局，靠 `targetCellWidth/Height` + `minResizeWidth/Height` 让系统拉伸；`widget_label` / `widget_description` 放在 `res/values/strings.xml`，`ic_refresh` 是自绘 24dp vector（不引扩展图标包）。
 
 ---
 

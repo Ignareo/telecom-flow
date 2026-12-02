@@ -48,41 +48,50 @@ class FlowWidget : GlanceAppWidget() {
     }
 }
 
+/**
+ * 布局刻意**不做嵌套热区**：整卡外层不挂 clickable，否则子热区（刷新键）在部分启动器上
+ * 会被父级 action 吃掉，点刷新键就变成打开 App。主体与刷新键是两个平级可点区域：
+ * - 左侧 Column → `actionStartActivity<MainActivity>()`（打开 App）
+ * - 右侧 Image  → `actionRunCallback<WidgetRefreshCallback>()`（静默 MANUAL，不启动 Activity）
+ */
 @Composable
 private fun FlowWidgetContent(summary: FlowSummary?) {
-    Column(
-        // 热区 1：卡片主体 → 打开 App 首页
+    Row(
         modifier = GlanceModifier.fillMaxSize()
             .background(ColorProvider(Color(0xFF101418)))
-            .padding(12.dp)
-            .clickable(actionStartActivity<MainActivity>()),
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
-                    text = "剩余通用流量",
-                    style = TextStyle(fontSize = 12.sp, color = ColorProvider(Color(0xFFB0B8C0))),
-                )
-                Text(
-                    text = summary?.commonBalanceKb.gbText(),
-                    style = TextStyle(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ColorProvider(Color(0xFFFFFFFF)),
-                    ),
-                )
-                Text(
-                    text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
-                    style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
-                )
-            }
-            // 热区 2：右上刷新图标 → MANUAL 静默刷新（不打开 App、不闪屏）
-            Image(
-                provider = ImageProvider(R.drawable.ic_refresh),
-                contentDescription = "刷新",
-                modifier = GlanceModifier.size(24.dp)
-                    .clickable(actionRunCallback<WidgetRefreshCallback>()),
+        // 热区 1：左侧信息区 → 打开 App 首页（不覆盖右侧图标）
+        Column(
+            // 只占权重宽度，不用 fillMaxSize：否则几何上与右侧图标重叠，点击会被主体热区吃掉
+            modifier = GlanceModifier.defaultWeight()
+                .clickable(actionStartActivity<MainActivity>()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "剩余通用流量",
+                style = TextStyle(fontSize = 12.sp, color = ColorProvider(Color(0xFFB0B8C0))),
+            )
+            Text(
+                text = summary?.commonBalanceKb.gbText(),
+                style = TextStyle(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ColorProvider(Color(0xFFFFFFFF)),
+                ),
+            )
+            Text(
+                text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
+                style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
             )
         }
+        // 热区 2：右上刷新键 → 静默 MANUAL（actionRunCallback 不会启动 Activity）
+        Image(
+            provider = ImageProvider(R.drawable.ic_refresh),
+            contentDescription = "刷新",
+            modifier = GlanceModifier.size(24.dp)
+                .clickable(actionRunCallback<WidgetRefreshCallback>()),
+        )
     }
 }
