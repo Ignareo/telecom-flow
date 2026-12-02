@@ -26,6 +26,9 @@ token_v2.json
 cache/
 last_raw.json
 
+# 走查截图（真机含桌面/其他 App 浮窗，不入库；证据放 /tmp 或 docs/review 之外的本地目录）
+docs/shots/
+
 # 设备日志
 *.log
 logcat*.txt
