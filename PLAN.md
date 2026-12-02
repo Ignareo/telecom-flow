@@ -1,5 +1,6 @@
 # 电信流量助手（Android 原生）—— 项目计划
-> 版本 v1.4 · 2026-12-02
+> 版本 v1.5 · 2026-12-02
+> **v1.5 修订**：① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）；② 追认 v1.4 第三条：`DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。
 > **v1.4 修订**：① 语音主口径改为「通用语音」（`voiceBars` 中标题含「通用」的条目），欠费改为 `arrear` 优先（§5.3）；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据，**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。
 > 目标设备：Android 17 / vivo OriginOS 7（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
@@ -575,6 +576,8 @@ data class DailySnapshot(
 序列化格式（自定义 `KSerializer`，不新增依赖）：`Instant` ↔ ISO-8601 UTC 字符串；`LocalDate` ↔ `yyyy-MM-dd`；`Duration` ↔ 毫秒 `Long`。全部时间类型用 `java.time`（`minSdk 36` 原生支持），**不引入 `kotlinx-datetime`**。
 
 ## 9. UI
+**显示口径（v1.5）**：数值与单位之间不留空格；流量 ≥1GB 用两位小数去尾零（`77.31GB` / `7.23GB` / `0GB`），<1GB 用整数 MB（`512MB`）；语音整数分钟（`6002分钟`）；金额去尾零（`5175.1元`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
+
 **首页**
 
 - 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x 天 · 日均可用 y MB」；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）

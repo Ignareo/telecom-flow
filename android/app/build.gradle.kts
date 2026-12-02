@@ -69,6 +69,9 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // D4：真实 fixture 单源——单测直接用仓库根 tools/fixtures/，不再在 src/test/resources 留副本
+    sourceSets["test"].resources.srcDir("../../tools/fixtures")
 }
 
 kotlin {
