@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import java.time.Duration
 
 /**
  * 手写容器：全部单例在这里装配，无 DI 框架（体积与可读性优先）。
@@ -80,4 +81,27 @@ class AppGraph(context: Context) {
     }
 
     val flowSummary: Flow<FlowSummary?> get() = flowStore.summary
+
+    /** 设置页写点（§6.4）：先落 `ScheduleState`，再 `UPDATE` periodic，最后统一重算 alarm。 */
+    suspend fun applyInterval(interval: Duration) {
+        scheduleStore.update { it.copy(baseInterval = interval) }
+        workEnqueuer.ensurePeriodic(interval)
+        alarmScheduler.scheduleQuietly()
+    }
+
+    suspend fun setQuietHours(enabled: Boolean) {
+        scheduleStore.update { it.copy(quietHoursEnabled = enabled) }
+        alarmScheduler.scheduleQuietly()
+    }
+
+    /** 通知开关只影响展示层：关 → 立即 cancel 且不重建；调度与 alarm 不受影响（N2）。 */
+    suspend fun setNotifications(enabled: Boolean) {
+        scheduleStore.update { it.copy(notificationsEnabled = enabled) }
+        if (!enabled) notifier.cancel()
+    }
+
+    suspend fun setExactAlarm(enabled: Boolean) {
+        scheduleStore.update { it.copy(exactAlarmEnabled = enabled) }
+        alarmScheduler.scheduleQuietly()
+    }
 }

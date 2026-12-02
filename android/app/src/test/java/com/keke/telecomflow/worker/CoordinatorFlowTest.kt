@@ -304,6 +304,10 @@ class CoordinatorFlowTest {
         override fun cancel() {
             cancels += 1
         }
+
+        override fun onPermissionDenied() {
+            cancels += 1
+        }
     }
 
     private suspend fun harness(

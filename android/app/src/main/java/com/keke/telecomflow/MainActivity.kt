@@ -1,14 +1,20 @@
 package com.keke.telecomflow
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.keke.telecomflow.ui.AppRoot
 import com.keke.telecomflow.ui.TelecomFlowTheme
+import com.keke.telecomflow.worker.Trigger
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -16,14 +22,34 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { /* M2 在此把拒绝结果交给 OngoingNotifier 降级 */ }
+    ) { granted ->
+        if (!granted) {
+            // 拒绝 → 按「关」降级：cancel 常驻通知、App 内提示；不重复弹窗（PLAN §7.6）
+            graph.notifier.onPermissionDenied()
+        } else {
+            graph.scope.launch { graph.setNotifications(true) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             TelecomFlowTheme {
-                AppRoot(graph = graph, onRequestNotificationPermission = ::requestNotificationPermission)
+                AppRoot(
+                    graph = graph,
+                    onRequestNotificationPermission = ::requestNotificationPermission,
+                    onRequestExactAlarm = ::requestExactAlarm,
+                    onRequestBatteryWhitelist = ::requestBatteryWhitelist,
+                )
+            }
+        }
+        // 冷启动 / 回前台只补刷，不重排既有 alarm（PLAN §7.2 第 5 条）
+        graph.scope.launch {
+            try {
+                graph.refreshCoordinator.request(Trigger.RESUME_UNLOCK)
+            } catch (e: Exception) {
+                Log.w(TAG, "前台补刷入队失败", e)
             }
         }
     }
@@ -33,5 +59,34 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** 精确刷新开关：只跳系统授权页，不静默申请（PLAN §7.7）。 */
+    fun requestExactAlarm() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "精确闹钟授权页不可用，跳应用详情页", e)
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+    }
+
+    /** 电池优化白名单：只引导到系统列表页，不静默申请（PLAN §7.7）。 */
+    fun requestBatteryWhitelist() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (e: Exception) {
+            Log.w(TAG, "电池优化页不可用，跳系统设置", e)
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private companion object {
+        const val TAG = "MainActivity"
     }
 }

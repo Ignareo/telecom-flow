@@ -16,6 +16,9 @@ interface RefreshNotifier {
     fun showReimportEntry()
 
     fun cancel()
+
+    /** 权限被拒时的降级动作（只记日志 + cancel，绝不调起权限请求）。 */
+    fun onPermissionDenied()
 }
 
 /** 通知动作的唯一判定点（纯函数，单测直接断言三种组合）。 */

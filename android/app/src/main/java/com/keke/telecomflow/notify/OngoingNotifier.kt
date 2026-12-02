@@ -102,7 +102,7 @@ class OngoingNotifier(private val context: Context) : RefreshNotifier {
     }
 
     /** 降级路径：只在 App 内提示，不反复弹窗、不后台调权限（PLAN §7.6）。 */
-    fun onPermissionDenied() {
+    override fun onPermissionDenied() {
         Log.i(TAG, "通知权限被拒，降级为「仅组件 + App 内」")
         cancel()
     }
