@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.keke.telecomflow.AppGraph
 import com.keke.telecomflow.data.ImportResult
 import com.keke.telecomflow.data.PayloadParser
+import com.keke.telecomflow.data.model.resetAfterImport
 import kotlinx.coroutines.launch
 
 @Composable
@@ -55,15 +56,7 @@ fun ImportScreen(graph: AppGraph) {
                         is ImportResult.Ok -> {
                             graph.authStore.write(result.credential)
                             // PLAN §5.5 第 3 步：复位调度状态并 ack 本次 importId（幂等恢复的对应写点）
-                            graph.scheduleStore.update {
-                                it.copy(
-                                    needsReimport = false,
-                                    reimportPrompted = false,
-                                    failStreak = 0,
-                                    nextEligibleAt = null,
-                                    acknowledgedImportId = result.credential.importId,
-                                )
-                            }
+                            graph.scheduleStore.update { it.resetAfterImport(result.credential.importId) }
                             // M2 后续：alarmScheduler.schedule() 让下一次 alarm 立即恢复出网
                             importedPhone = result.credential.phone
                             message = result.warnings.joinToString("；").ifEmpty { "导入成功" }

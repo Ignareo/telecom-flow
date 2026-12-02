@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.ScheduleState
+import com.keke.telecomflow.data.model.resetAfterCorruption
+import com.keke.telecomflow.data.model.resetAfterImport
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -62,25 +64,18 @@ class ScheduleStateStore(
         recoveryMutex.withLock {
             if (!recovered.get()) {
                 val importId = credentialImportId()
+                // F5：短路必须发生在「拿到 importId 之后」，否则首次调用若拿不到凭据（冷启动竞态）
+                // 会把 recovered 置真，后续真正导入的复位就永远不跑了
                 if (importId != null) {
                     dataStore.edit { prefs ->
                         val current = read(prefs)
                         if (current.acknowledgedImportId != importId) {
                             // 「有效导入后复位」（PLAN §8）：不做任何时间戳比较
-                            write(
-                                prefs,
-                                current.copy(
-                                    needsReimport = false,
-                                    reimportPrompted = false,
-                                    failStreak = 0,
-                                    nextEligibleAt = null,
-                                    acknowledgedImportId = importId,
-                                ),
-                            )
+                            write(prefs, current.resetAfterImport(importId))
                         }
                     }
+                    recovered.set(true)
                 }
-                recovered.set(true)
             }
         }
         read()
@@ -100,12 +95,7 @@ class ScheduleStateStore(
     override suspend fun markAuthCorrupted(): ScheduleState = withContext(io) {
         var next: ScheduleState? = null
         dataStore.edit { prefs ->
-            val value = read(prefs).copy(
-                needsReimport = true,
-                reimportPrompted = false,
-                failStreak = 0,
-                nextEligibleAt = null,
-            )
+            val value = read(prefs).resetAfterCorruption()
             write(prefs, value)
             next = value
         }

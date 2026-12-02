@@ -26,7 +26,7 @@ fun nextAlarmCandidate(now: Instant, state: ScheduleState, zone: ZoneId = CN_ZON
     // 两个门槛都存在时取更晚者：effectiveInterval >= baseInterval，正常情况下 byBackoff 不会早于 bySuccess
     val earliest = listOfNotNull(bySuccess, byBackoff).filter { it.isAfter(now) }.maxOrNull()
         ?: now.plus(state.baseInterval)
-    val quietAdjusted = if (state.quietHoursEnabled && isQuietHours(earliest, true, zone)) {
+    val quietAdjusted = if (isQuietHours(earliest, state.quietHoursEnabled, zone)) {
         nextQuietEnd(earliest, zone)
     } else {
         earliest
@@ -75,7 +75,13 @@ class AlarmScheduler(
         context.getSystemService(AlarmManager::class.java)?.let { canScheduleExact(it) } ?: false
 
     suspend fun scheduleQuietly(now: Instant = clock.now()) {
-        runCatching { schedule(now) }.onFailure { Log.w(TAG, "重排 alarm 失败", it) }
+        try {
+            schedule(now)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e                                  // F2：取消要上抛，不能被 runCatching 吞掉
+        } catch (e: Exception) {
+            Log.w(TAG, "重排 alarm 失败", e)
+        }
     }
 
     private fun setInexact(alarmManager: AlarmManager, candidate: Instant, pendingIntent: PendingIntent) {

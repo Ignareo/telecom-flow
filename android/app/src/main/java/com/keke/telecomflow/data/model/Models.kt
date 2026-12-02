@@ -110,6 +110,23 @@ data class ScheduleState(
     val exactAlarmEnabled: Boolean = false,
 )
 
+/** 有效导入后的复位（PLAN §5.5 第 3 步）：三处调用点共用，禁止各写一套字段组。 */
+fun ScheduleState.resetAfterImport(importId: String): ScheduleState = copy(
+    needsReimport = false,
+    reimportPrompted = false,
+    failStreak = 0,
+    nextEligibleAt = null,
+    acknowledgedImportId = importId,
+)
+
+/** 凭据损坏后的复位（§3.3 / N7）：保留 lastAttemptAt（本次已出网），清退避与重导入提示去重位。 */
+fun ScheduleState.resetAfterCorruption(): ScheduleState = copy(
+    needsReimport = true,
+    reimportPrompted = false,
+    failStreak = 0,
+    nextEligibleAt = null,
+)
+
 /** DataStore 读写用的常量默认值：只在导入时解析一次。 */
 object ImportDefaults {
     const val CLIENT_TYPE: String = "#12.2.0#channel50#iPhone 14 Pro#"

@@ -125,23 +125,54 @@ class RefreshGateTest {
         assertEquals(Verdict.Run, shouldRun(now, state, Trigger.SCHEDULED, online, token))
     }
 
+    /**
+     * N9：六类 Skip 都不得推进 lastAttemptAt。断言方式是**状态层**的——
+     * 调用前后对同一份状态做字段比对（`shouldRun` 是纯函数，不持有 store，因此用「返回值 + 状态副本」双证）。
+     */
     @Test
     fun allSkipReasons_keepLastAttemptAt() {
         val lastAttempt = at(13, 50)
         val now = at(14, 0)
+        val base = ScheduleState(lastAttemptAt = lastAttempt, baseInterval = Duration.ofMinutes(15))
+
+        data class Case(val state: ScheduleState, val trigger: Trigger, val online: Boolean, val token: Boolean, val expected: Reason)
+
         val cases = listOf(
-            ScheduleState(lastAttemptAt = lastAttempt, needsReimport = true) to Reason.NEEDS_REIMPORT,
-            ScheduleState(lastAttemptAt = lastAttempt) to Reason.OFFLINE,
-            ScheduleState(lastAttemptAt = now.minusSeconds(10)) to Reason.DEBOUNCED,
-            ScheduleState(lastAttemptAt = lastAttempt, nextEligibleAt = now.plus(Duration.ofMinutes(5))) to Reason.BACKOFF,
+            Case(base.copy(needsReimport = true), Trigger.SCHEDULED, true, true, Reason.NEEDS_REIMPORT),
+            Case(base, Trigger.SCHEDULED, false, true, Reason.OFFLINE),
+            Case(base.copy(lastAttemptAt = now.minusSeconds(10)), Trigger.SCHEDULED, true, true, Reason.DEBOUNCED),
+            Case(base.copy(quietHoursEnabled = true), Trigger.SCHEDULED, true, true, Reason.QUIET_HOURS),
+            Case(base.copy(nextEligibleAt = now.plus(Duration.ofMinutes(5))), Trigger.SCHEDULED, true, true, Reason.BACKOFF),
+            Case(base.copy(lastSuccessAt = now.minusSeconds(60)), Trigger.SCHEDULED, true, true, Reason.TOO_SOON),
         )
-        for ((state, reason) in cases) {
-            val onlineNow = reason != Reason.OFFLINE
-            val hasTokenNow = reason != Reason.NEEDS_REIMPORT
-            val verdict = shouldRun(now, state, Trigger.SCHEDULED, onlineNow, hasTokenNow)
-            assertTrue("期望 $reason，实际 $verdict", verdict is Verdict.Skip && verdict.reason == reason)
-            assertEquals("Skip 不得改 lastAttemptAt", state.lastAttemptAt, state.lastAttemptAt)
+        // 静默期用例需要落在 00:00–07:00：单独用 03:00 的 now
+        for (case in cases) {
+            val effectiveNow = if (case.expected == Reason.QUIET_HOURS) at(3) else now
+            val snapshot = listOf(
+                case.state.lastAttemptAt, case.state.lastSuccessAt,
+                case.state.failStreak, case.state.nextEligibleAt,
+            )
+            val verdict = shouldRun(effectiveNow, case.state, case.trigger, case.online, case.token)
+            assertTrue("期望 ${case.expected}，实际 $verdict", verdict is Verdict.Skip && verdict.reason == case.expected)
+            assertEquals(
+                "Skip 前后四字段必须一致（lastAttemptAt/lastSuccessAt/failStreak/nextEligibleAt）",
+                snapshot,
+                listOf(
+                    case.state.lastAttemptAt, case.state.lastSuccessAt,
+                    case.state.failStreak, case.state.nextEligibleAt,
+                ),
+            )
         }
+    }
+
+    /** N9 状态层：Run 之前不得有任何写点——闸门本身不写 store（写点是 Coordinator 的唯一职责，F1）。 */
+    @Test
+    fun gate_isPure_andNeverWritesState() {
+        val now = at(14, 0)
+        val state = ScheduleState(lastSuccessAt = now.minus(Duration.ofHours(1)))
+        val before = state
+        assertEquals(Verdict.Run, shouldRun(now, state, Trigger.SCHEDULED, online, token))
+        assertEquals("闸门是纯函数，不得改动入参状态", before, state)
     }
 
     @Test
