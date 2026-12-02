@@ -1,0 +1,116 @@
+{
+  "headerInfos": {
+    "code": "0000",
+    "reason": "操作成功"
+  },
+  "responseData": {
+    "resultCode": "0000",
+    "resultDesc": "操作成功",
+    "attach": "",
+    "data": {
+      "mainProductOFFInfo": {
+        "prodOFFNameLink": "83005",
+        "prodOFFNameLinkType": "1",
+        "productOFFName": "202412政企行业大流量套餐，299元/月",
+        "shareLink": null,
+        "shareLinkType": null,
+        "shareTipDesc": "当前号码181****6236",
+        "shareTitle": null
+      },
+      "productOFFRatable": {
+        "exceedingUsages": [],
+        "ratableResourcePackages": [
+          {
+            "linkType": "0",
+            "link": "{   \"Title\": \"说明\",  \"Desc\": \"全国范围内只要有信号都可以使用的流量（不包含国际、中国港澳台）\",  \"Gravity\": \"1\",   \"LeftName\": \"我知道了\",   \"LeftLink\": \"\",   \"LeftLinkType\": \"\",   \"RightName\": \"\",  \"RightLink\": \"\",  \"RightLinkType\": \"\",  \"Type\": \"1\" }",
+            "title": "国内通用流量",
+            "leftStructure": {
+              "redFlag": "0",
+              "num": "7.23",
+              "unit": "GB",
+              "titleCornerMark": null,
+              "title": "已用9%"
+            },
+            "rightStructure": {
+              "redFlag": "0",
+              "num": "77.30",
+              "unit": "GB",
+              "titleCornerMark": null,
+              "title": "剩余91%"
+            },
+            "productInfos": [
+              {
+                "linkType": "0",
+                "link": "{   \"Title\": \"温馨提示\",  \"Desc\": \"上月未使用完，本月继续使用~\",   \"Gravity\": \"1\",   \"LeftName\": \"我知道了\",   \"LeftLink\": \"\",   \"LeftLinkType\": \"\",   \"RightName\": \"\",  \"RightLink\": \"\",  \"RightLinkType\": \"\",  \"Type\": \"1\" }",
+                "title": "202412政企行业大流量套餐，299元/月-国内上网含80GB(群组共享)（上月结转）",
+                "progressBar": "100",
+                "leftTitle": "已用",
+                "leftHighlight": "4.53GB",
+                "leftIcon": "",
+                "titleIcon": "http://www.189.cn/client/iconUrl/JZYX.png",
+                "rightTitle": "剩余",
+                "rightHighlight": "0KB",
+                "rightCommon": "/共4.53GB",
+                "outOfServiceTime": "失效时间：2026-12-31 23:59:59",
+                "isInvalid": "0",
+                "isInfiniteAmount": "0",
+                "infiniteTitle": null,
+                "infiniteValue": null,
+                "infiniteUnit": null,
+                "orderLevel": 1
+              },
+              {
+                "linkType": "",
+                "link": "",
+                "title": "202412政企行业大流量套餐，299元/月-国内上网含80GB(群组共享)",
+                "progressBar": "3",
+                "leftTitle": "已用",
+                "leftHighlight": "2.70GB",
+                "leftIcon": null,
+                "titleIcon": "http://www.189.cn/client/iconUrl/ZTC.png",
+                "rightTitle": "剩余",
+                "rightHighlight": "77.30GB",
+                "rightCommon": "/共80.00GB",
+                "outOfServiceTime": "失效时间：2026-12-31 23:59:59",
+                "isInvalid": "0",
+                "isInfiniteAmount": "0",
+                "infiniteTitle": null,
+                "infiniteValue": null,
+                "infiniteUnit": null,
+                "orderLevel": 2
+              }
+            ]
+          }
+        ],
+        "exceedResourcePackages": [],
+        "linkType": null,
+        "link": null,
+        "exceedLinkType": null,
+        "exceedLink": null,
+        "exceedTitle": null
+      },
+      "warnInfo": null,
+      "buttonInfo": {
+        "buttonImageUrl": "https://www.189.cn/images/2021/6/28/00000000A7A850A84B64436BA8ABCCDEFDDB5BEE.png",
+        "buttonLink": "https%3A%2F%2Fwww.189.cn%2Fwapportalweb%2FtrafficZone%2Findex.html%23%2F%3Fticket%3D%24ticket%24",
+        "buttonLinkType": "5",
+        "buttonTitle": "充流量"
+      },
+      "tips": "1.超出流量为有效及过期套外流量的累计使用量。\n2.跨月流量包上月已使用量会计入当月已使用量中。\n3.流量小数点保留两位，小数点后以四舍五入方式进位。\n4.部分畅享套餐为达量减速，非畅享则为普通流量套餐，具体流量使用规则以客户实际在用套餐内容为准。\n5.流量抵扣顺序以各省政策为准，详情可以拨打10000咨询。\n6.每月1-3日为出账期，查询数据与实际或有偏差，请以出账日后查询数据为准。\n7.国际/港澳台漫游流量标准资费（套餐外资费）在详单查询中展示。\n8.爽卡用户当月累计的总流量达30GB后降速至1Mbps，次月自动恢复。\n9.符合流量不清零规则的当月剩余流量，可结转至次月继续使用，次月底未使用完的结转流量将清零。",
+      "queryFailInfo": null,
+      "voiceMessage": "尊敬的尾号六二三六用户，您的国内通用流量已使用7.23G,剩余77.3G。,其中全部为主套餐流量。"
+    }
+  },
+  "_fixture": {
+    "source": "real-query-sanitized",
+    "sanitized": true,
+    "placeholders": "<PHONE> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
+    "note": "占位符不是真实数据；真实响应只能由 tools/fetch_sample.py 生成后入库。",
+    "fetched_at": "2026-12-02T23:52:13+08:00",
+    "replaced_counts": {},
+    "v2_checks": {
+      "endpoint": "userFluxPackage",
+      "resultCode": "0000"
+    }
+  }
+}
