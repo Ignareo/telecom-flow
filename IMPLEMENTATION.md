@@ -4360,53 +4360,57 @@ sequenceDiagram
 
 ## 9. 测试计划
 
-### 9.1 单测清单（S1–S17 / N1–N13 全覆盖，一行一条）
+### 9.1 测试矩阵（S1–S17 / N1–N13 全覆盖；每行一条可执行命令）
 
-命令前缀统一为 `cd android &&`；JVM 单测形如 `./gradlew :app:testDebugUnitTest --tests "<FQCN>.<method>"`，真机用例形如 `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=<FQCN>`。所有 JVM 用例跑在 `src/test`，不依赖 Android 运行时（纯 `java.time` + `kotlinx.serialization` + DataStore core）。
+三列口径固定：**阶段**（`M2` = 本阶段判据；`M3 回填` = 依赖小组件/计算层/releaseLike 取证，不属 M2 gate）、
+**证据类型**（单测 / instrumentation / 真机命令）、**真实命令**（表里写的必须能跑，`0` = 通过，`NO_TESTS_FOUND` 视为失败）。
 
-| 编号 | 断言（一句话） | 测试类#方法 | 命令 |
-|---|---|---|---|
-| S1 | 通知开关=开：有活动常驻通知且 action 触发 MANUAL 在 ≥30 s 窗口外即使不到最小间隔也执行 | `device.NotificationSwitchTest#ongoingNotificationVisibleWithRefreshAction` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.NotificationSwitchTest` |
-| S2 | 通知开关=关：活动通知段无本应用条目，调度继续、`nextAlarmAt` 非空 | `device.NotificationSwitchTest#notificationOffKeepsScheduling` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.NotificationSwitchTest` |
-| S3 | 静默期内 `SCHEDULED`/`BOOT`/`RESUME_UNLOCK`/`CONNECTIVITY` → `Skip(QUIET_HOURS)`，`MANUAL` → `Run` | `gate.RefreshGateTest#quietHours_blocksScheduled_allowsManual` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.quietHours_blocksScheduled_allowsManual"` |
-| S4 | 静默期外 `SCHEDULED` 到点 `Run`，间隔改动后 alarm 重算 | `gate.RefreshGateTest#outsideQuietHours_scheduledRuns` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.outsideQuietHours_scheduledRuns"` |
-| S5 | 离线 → `Skip(OFFLINE)`，四字段不变 | `gate.RefreshGateTest#offline_returnsOfflineSkip` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.offline_returnsOfflineSkip"` |
-| S6 | `X201` → `needsReimport=true`、`nextEligibleAt=null`、`failStreak` 不增、重导入入口只出现一次 | `worker.CoordinatorFlowTest#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_setsNeedsReimportOnce_withoutBackoff"` |
-| S7 | 白名单有无都只记录触发间隔分布，不崩溃且有陈旧提示 | `device.AlarmChainTest#intervalDistributionRecorded` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.AlarmChainTest` |
-| S8 | 回前台补刷不改既有 `nextAlarmAt`；被 `TOO_SOON` 时 `lastAttemptAt` 不变；无自建服务 | `device.BackgroundForegroundTest#resumeDoesNotRescheduleAlarm` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.BackgroundForegroundTest` |
-| S9 | `commonTotalKb` 为 `null` 与 `0` 两种情况都不做除法、显示「—」、无 NaN/Infinity | `plan.PlanCalculatorTest#totalZeroOrNull_noDivision` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.totalZeroOrNull_noDivision"` |
-| S10 | 通知权限被拒 → 降级「仅组件 + App 内」并提示，不崩溃 | `device.PermissionTest#deniedFallsBackToWidgetOnly` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.PermissionTest` |
-| S11 | 首装三个时间字段为 null：不触发 `TOO_SOON`，但仍受 token/离线/防抖/静默期/退避约束 | `gate.RefreshGateTest#firstInstall_nullTimestamps_noTooSoon` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.firstInstall_nullTimestamps_noTooSoon"` |
-| S12 | 未知字段落 `null` 不写 0，`flowList` 四分支数值正确 | `parser.FlowParserTest#missingNodes_areNull` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.parser.FlowParserTest.missingNodes_areNull"` |
-| S13 | 精确闹钟未授权 / 运行中被撤销 → 回落 `setAndAllowWhileIdle`，alarm 链不断 | `device.AlarmChainTest#exactAlarmRevoked_fallsBack` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.AlarmChainTest` |
-| S14 | 进程被杀后网络恢复无立即出网；下一次出网发生在 `nextAlarmAt` 到点 | `device.ProcessDeathTest#noCallbackAfterProcessDeath` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.ProcessDeathTest` |
-| S15 | 在途任务不被取消；追加任务 `input trigger=MANUAL` 再过闸；<30 s 无第二次 POST，≥30 s 恰好多 1 次 | `device.ManualAppendTest#manualAppendRespectsDebounce` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.ManualAppendTest` |
-| S16 | 无效导入原子拒绝：auth 前后 sha256 一致、`importId` 不变、无新文件 | `parser.PayloadParserTest#invalidPayloads_rejected` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.parser.PayloadParserTest.invalidPayloads_rejected"` |
-| S17 | 时钟回拨 / 早触发：`clockRewound` 守卫跳过 DEBOUNCED/BACKOFF/TOO_SOON，在线有 token 时仍 `Run` | `gate.RefreshGateTest#clockRewound_skipsTimeChecks` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.clockRewound_skipsTimeChecks"` |
-| N1 | 静默期 00:00–07:00 内定时类触发零出网、`lastAttemptAt` 不推进 | `gate.RefreshGateTest#quietHours_blocksScheduled_allowsManual` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.quietHours_blocksScheduled_allowsManual"` |
-| N2 | 通知关：不创建通知、无自建服务、调度继续（Run 与 `nextAlarmAt` 为证） | `device.NotificationSwitchTest#notificationOffKeepsScheduling` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.NotificationSwitchTest` |
-| N3 | Gate 前离线：`failStreak`/`lastAttemptAt`/`lastSuccessAt`/`nextEligibleAt` 四字段前后不变 | `worker.CoordinatorFlowTest#skip_offline_writesNothing_andNeverPosts` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.offline_skipKeepsFourFields"` |
-| N4 | `X201` 退出退避且不计数：`nextEligibleAt` 变 null、`failStreak` 仍为 1、后续 Skip 不推进、重导入后清零 | `worker.CoordinatorFlowTest#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_andNullsBackoff"` |
-| N5 | `commonTotalKb` 为 `null` / `0` 均无除法、无 NaN/Infinity、文案「—」 | `plan.PlanCalculatorTest#totalZeroOrNull_noDivision` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.totalZeroOrNull_noDivision"` |
-| N6 | 原始 JSON 不写 DataStore；`releaseLike` 下 `cache/last_raw.json` 不存在 | `device.RawCacheTest#releaseLikeDoesNotWriteRawCache` | `cd android && ./gradlew :app:connectedReleaseLikeAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.RawCacheTest` |
-| N7 | `allowBackup=false` 且坏密文不崩：清凭据 + 进导入页 | `device.KeystoreRecoveryTest#badCipherTriggersReimport` | `cd android && ./gradlew :app:connectedReleaseLikeAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.KeystoreRecoveryTest` |
-| N8 | 无效导入不覆盖旧凭据、不生成 importId、不写任何文件 | `parser.PayloadParserTest#invalidPayloads_rejected` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.parser.PayloadParserTest.invalidPayloads_rejected"` |
-| N9 | 六类 Skip 都不更新 `lastAttemptAt`；`nextAlarmAt` 有效、不早于 `now+30 s` | `gate.RefreshGateTest#allSkipReasons_keepLastAttemptAt` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.allSkipReasons_keepLastAttemptAt"` |
-| N10 | 缺节点落 null（字面 0 视为失败）；分支 ② 的推导零不扩散 | `parser.FlowParserTest#missingNodes_areNull` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.parser.FlowParserTest.missingNodes_areNull"` |
-| N11 | 早触发三例：`now = lastSuccessAt+baseInterval-3 s` → `Run`；`-6 s` → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变；`lastAttemptAt = now+1 h`（非静默期）→ `Run`；三例重排后 `nextAlarmAt ≥ now+MIN_ALARM_LEAD`，`dumpsys alarm` 仅一条本应用条目 | `alarm.AlarmCandidateTest#minLeadFloorAndSkew` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.alarm.AlarmCandidateTest.minLeadFloorAndSkew"` |
-| N12 | 不启动 Activity 时 `ScheduleStateStore.load()` 内部完成恢复（`needsReimport` 被复位、`acknowledgedImportId` 更新） | `device.BackgroundRecoveryTest#recoveryRunsWithoutActivity` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.BackgroundRecoveryTest` |
-| N13 | `commonOverKb > 0` 时恒 `OVER`（即使 `commonTotalKb == null`），`deviation == null`，不抛异常 | `plan.PlanCalculatorTest#overTakesPrecedence` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.overTakesPrecedence"` |
-| S18（v1.4） | 语音主口径取通用：真实 fixture → `voiceGeneralBalanceMin=6002`、`voiceDedicatedBalanceMin=2000`、`voiceBalanceMin`（合计）仍 `8002`；删掉「通用」条目 → 回落合计；`"0"` 读成 0、`""` 读成 null | `data.FlowParserTest#realFixture_numericStringsParsed_emptyAndMissingAreNull` / `#voiceBars_withoutGeneral_fallsBackToVoiceDataInfo` / `#literalZeroString_isZero_notNull` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.FlowParserTest"` |
-| S19（v1.4） | 欠费取 arrear：`arrear="5175.10"` 优先于 `balance="0.00"`；arrear 缺失/空串 → 回落 `balance`；旧 JSON（无新键）反序列化不崩且新字段为 null | `data.FlowParserTest#arrear_missingOrEmpty_fallsBackToBalance` / `data.FlowSummaryCompatTest#oldFlowJson_withoutNewFields_decodesWithNulls` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.*"` |
-| S20（M2 本轮） | 写序：Run 同一 edit 先写 `lastAttemptAt` → 再 POST → 成功后先 `lastSuccessAt` 后 `fetchedAt`（事件序 6 项逐项比对）；`Skip(OFFLINE/DEBOUNCED/QUIET_HOURS)` 零写 | `worker.CoordinatorFlowTest#run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary` / `#run_doesNotWriteFetchedAtBeforeScheduleState` / `#skip_offline_writesNothing_andNeverPosts` / `#skip_debounced_insideThirtySeconds_writesNothing` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest"` |
-| S21（M2 本轮） | 在线失败只加 `failStreak`/`nextEligibleAt`，不动 `lastSuccessAt`、不写 UI 镜像；成功清零退避 | `worker.CoordinatorFlowTest#failure_incrementsStreak_andKeepsLastSuccess` / `#success_clearsBackoffAndFailStreak` | 同上 |
-| S22（M2 本轮） | MANUAL 在静默期内入队、定时类不入队；`request()` 永不出网点（只入队）；退避窗口内 MANUAL 可出网并对 X201 退出退避 | `#request_manualInQuietHours_enqueues_butScheduledDoesNot` / `#request_neverPostsDirectly_onlyEnqueues` / `#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | 同上 |
-| S23（M2 本轮） | unique work 名与策略：`refresh-once`/`refresh-periodic` 常量、`MANUAL=APPEND_OR_REPLACE` 其余 `KEEP`（5 个 Trigger 逐格）、input trigger 往返、周期硬下限 15 分钟不写 0 | `worker.WorkEnqueuerPolicyTest`（4 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.WorkEnqueuerPolicyTest"` |
-| S24（M2 本轮） | 通知开关/权限三态判定：开关关=CANCEL（即使有权限）、开关开+权限拒=降级不展示、开关开+有权限=SHOW | `notify.NotifyActionTest`（3 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.notify.NotifyActionTest"` |
-| S25（M2 尾巴） | 回连去重：在途时重复 `onAvailable` 合并（只发 1 次 `CONNECTIVITY` 请求），完成后可再次触发；请求抛异常时上报 `onFailure`、不冒泡、不卡死 | `net.ConnectivityDispatcherTest#repeatedCallbacks_whileInFlight_requestOnlyOnce` / `#failure_doesNotLeaveTheGateStuck_andIsReportedNotThrown` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.net.ConnectivityDispatcherTest"` |
-| S26（M2 尾巴） | 无凭据时 `CONNECTIVITY` 与其它触发源一致：不入队、不出网、只落 `needsReimport`，调度四字段不变 | `worker.CoordinatorFlowTest#request_connectivityWithoutCredential_doesNotEnqueue_andMarksReimport` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest"` |
+命令前缀：单测 `gw <repo>/android :app:testDebugUnitTest --rerun --tests "<FQCN>.<method>"`；
+instrumentation 先装 `app-debug-androidTest.apk` 再
+`adb -s <serial> shell am instrument -w -e class <FQCN> com.keke.telecomflow.test/androidx.test.runner.AndroidJUnitRunner`
+（`ANDROID:` 前缀行）；真机命令用 `tools/probe_device.sh <alarm|notify|state>`。
 
-`S17` / `N11` 配套的两个断言方向：**闸门侧**用 `SCHEDULED_SKEW` 容忍 5 秒内的提前投递（`-3 s` → `Run`，避免早触发被判 `TOO_SOON` 而空转一个周期；`-6 s` 超出容差 → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变）；**排程侧**用 `MIN_ALARM_LEAD` 保证候选不落在过去（`nextAlarmCandidate` 末尾的 `maxOf(候选, now + MIN_ALARM_LEAD)`）。`lastAttemptAt = now + 1 h`（非静默期注入，如 14:00）时 `clockRewound` 守卫生效 → `Run`，与上面两例一起构成 N11 的三例。两条都在上表各有一行。
+| 编号 | 断言（一句话） | 阶段 | 证据类型 | 真实命令 / 测试类#方法 | 结果与备注 |
+|---|---|---|---|---|---|
+| S1 | 通知开：活动通知 1 条且带数字与 action；开关关→开后立即重建 | M2 | 真机命令+instrumentation | `tools/probe_device.sh notify --serial <serial>` | 真机 exit 0（见 §9.2 状态表） |
+| S2 | 通知关：无 1001 活动通知、无自建服务，但调度继续（lastAttemptAt 更新、nextAlarmAt 非空） | M2 | 真机命令+instrumentation | `probe_device.sh notify` + `probe_device.sh state` + `dumpsys activity services` | 真机 exit 0；关侧实测 lastAttemptAt 13:47:51→14:02:02Z、nextAlarmAt=14:17:02Z、active_count=0、services=(nothing) |
+| S3 | 静默期内 SCHEDULED/BOOT/RESUME_UNLOCK/CONNECTIVITY → Skip(QUIET_HOURS)，MANUAL → Run | M2 | 单测 | `--tests "com.keke.telecomflow.gate.RefreshGateTest.quietHours_blocksScheduled_allowsManual"` | 单测 exit 0 |
+| S4 | 静默期外 SCHEDULED 到点 Run；改间隔后 alarm 重算 | M2 | 单测 | `--tests "com.keke.telecomflow.gate.RefreshGateTest.outsideQuietHours_scheduledRuns"` | 单测 exit 0 |
+| S5 | 离线 → Skip(OFFLINE)，四字段不变 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"` | 单测 exit 0 |
+| S6 | X201：不计数、退出退避、只提示一次、不推进 lastAttemptAt | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt"` | 单测 exit 0 |
+| S7 | 白名单/精确闹钟入口只跳系统页、不静默申请 | M2 | instrumentation | `am instrument -e class com.keke.telecomflow.device.SettingsEntryTest`（§9.2） | instrumentation exit 0（OK 4 tests） |
+| S8 | 前台补刷不重排既有 alarm；无自建服务；被 TOO_SOON 时零写 | M2 | 真机命令+单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_tooSoon_writesNothing_andNeverPosts"` | 单测 exit 0 |
+| S9 | 总量 0 与 null 都不做除法、显示「—」、无 NaN/Infinity | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地，不在 M2 判据内 |
+| S10 | 通知权限允许/拒绝两态：允许可见、拒绝降级不崩 | M2 | instrumentation | `am instrument -e class com.keke.telecomflow.device.NotifyPermissionTest`（§9.2） | instrumentation exit 0（OK 2 tests） |
+| S11 | 首装三时间字段 null：不触发 TOO_SOON，仍受其它闸门约束 | M2 | 单测 | `--tests "com.keke.telecomflow.gate.RefreshGateTest.firstInstall_nullTimestamps_noTooSoon"` | 单测 exit 0 |
+| S12 | 未知字段落 null 不写 0；flowList 四分支 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.missingNodes_areNull"` | 单测 exit 0 |
+| S13 | 精确闹钟未授权/撤销 → 回落 setAndAllowWhileIdle，链不断 | M2 | 单测+真机命令 | `--tests "com.keke.telecomflow.alarm.AlarmCandidateTest.minLeadFloor_neverInThePast"` | 单测 exit 0 |
+| S14 | 进程存活：回连 → 一次 CONNECTIVITY（抖动合并）；无凭据不出网 | M2 | 单测 | `--tests "com.keke.telecomflow.net.ConnectivityDispatcherTest.repeatedCallbacks_whileInFlight_requestOnlyOnce"` | 单测 exit 0 |
+| S15 | MANUAL 追加：同一条 unique 链、不取消在途、<30 s 无第二次 POST | M2 | instrumentation+单测 | `am instrument -e class com.keke.telecomflow.device.ManualAppendTest`（§9.2） | instrumentation exit 0（OK 1 test） |
+| S16 | 无效导入原子拒绝：不覆盖旧凭据、不生成 importId、不写文件 | M2 | 单测 | `--tests "com.keke.telecomflow.data.PayloadParserTest.requiredFields_missingOrEmpty_areRejected"` | 单测 exit 0 |
+| S17 | 早触发 ≤5 s 不判 TOO_SOON；回拨后不锁死；候选 ≥ now+30 s | M2 | 单测 | `--tests "com.keke.telecomflow.gate.RefreshGateTest.clockRewound_skipsTimeChecks"` | 单测 exit 0 |
+| N1 | 静默期定时类零出网、lastAttemptAt 不推进 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_quietHours_writesNothing_andNeverPosts"` | 单测 exit 0 |
+| N2 | 通知关：不建通知、无自建服务、调度继续 | M2 | instrumentation+真机命令 | `am instrument -e class com.keke.telecomflow.device.NotifyPermissionTest`（§9.2） | instrumentation exit 0（OK 2 tests） |
+| N3 | Gate 前离线：failStreak/lastAttemptAt/lastSuccessAt/nextEligibleAt 前后不变 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"` | 单测 exit 0 |
+| N4 | X201 退出退避且不计数：nextEligibleAt→null、failStreak 仍 1、重导入后清零 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt"` | 单测 exit 0 |
+| N5 | commonTotalKb 为 null/0 均无除法、无 NaN/Infinity、文案「—」 | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地 |
+| N6 | 原始 JSON 不写 DataStore；releaseLike 下 cache/last_raw.json 不存在 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | RawCache/releaseLike 取证未落地 |
+| N7 | allowBackup=false；坏密文不崩，清凭据 + 进导入页 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） |  |
+| N8 | 无效导入不覆盖旧凭据、不生成 importId、不写任何文件 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | 单测层已有 PayloadParserTest；sha256 面待 instrumentation |
+| N9 | 六类 Skip 都不更新 lastAttemptAt（各自 0 次 update、0 次出网、四字段不变）；nextAlarmAt 有效且 ≥ now+30 s | M2 | 单测（6 条命令） | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"`（另 5 条同型：`skip_debounced_…` / `skip_needsReimport_…` / `skip_quietHours_…` / `skip_backoff_…` / `skip_tooSoon_…`） | 单测 exit 0 |
+| N10 | 缺节点落 null（字面 0 视为失败） | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.missingNodes_areNull"` | 单测 exit 0 |
+| N11 | 早触发三例 + 候选 ≥ now+MIN_ALARM_LEAD，alarm 无重复 | M2 | 单测+真机命令 | `--tests "com.keke.telecomflow.alarm.AlarmCandidateTest.candidate_isAlwaysAtLeastMinLead"` | 单测 exit 0 |
+| N12 | 不启动 Activity 也能完成启动恢复 | M2 | 单测 | `--tests "com.keke.telecomflow.data.ScheduleStateStoreTest.load_runsRecoveryWithoutActivity"` | 单测 exit 0 |
+| N13 | 超量优先级：over>0 恒 OVER；over=0 不得判已超量 | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地 |
+| S18 | 真实 fixture：通用语音 6002 / 合计 8002；欠费取 arrear；字面 0 与空串区分 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.realFixture_numericStringsParsed_emptyAndMissingAreNull"` | 单测 exit 0 |
+| S19 | 欠费 arrear 优先、缺失回落 balance；旧 JSON 反序列化不崩 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.arrear_missingOrEmpty_fallsBackToBalance"` | 单测 exit 0 |
+| S20 | 写序：Run 先 lastAttemptAt → POST → 成功先 lastSuccessAt 后 fetchedAt；Skip 零写 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary"` | 单测 exit 0 |
+| S21 | 在线失败只加 failStreak/nextEligibleAt，不动 lastSuccessAt；成功清零退避 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.failure_incrementsStreak_andKeepsLastSuccess"` | 单测 exit 0 |
+| S22 | MANUAL 静默期可入队、定时类不可；request() 只入队不出网 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.request_manualInQuietHours_enqueues_butScheduledDoesNot"` | 单测 exit 0 |
+| S23 | unique work 名与策略逐格；周期硬下限 15 分钟 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.WorkEnqueuerPolicyTest.oncePolicy_manualAppendsOthersKeep"` | 单测 exit 0 |
+| S24 | 通知开关/权限三态判定 | M2 | 单测 | `--tests "com.keke.telecomflow.notify.NotifyActionTest.switchOff_cancels_evenWithPermission"` | 单测 exit 0 |
+| S25 | 回连去重：在途合并、异常上报不崩 | M2 | 单测 | `--tests "com.keke.telecomflow.net.ConnectivityDispatcherTest.failure_doesNotLeaveTheGateStuck_andIsReportedNotThrown"` | 单测 exit 0 |
+| S26 | 无凭据时 CONNECTIVITY 不入队、不出网、只落 needsReimport | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.request_connectivityWithoutCredential_doesNotEnqueue_andMarksReimport"` | 单测 exit 0 |
 
 ### 9.2 instrumentation 清单
 
@@ -4439,7 +4443,7 @@ cd android
 | 行 | 状态 | 断言与证据 | 若未闭合：首条补测命令 |
 |---|---|---|---|
 | S1 | PASS | `tools/probe_device.sh notify` → `active_count: 1`、`id=1001`、`channel=flow_ongoing`、`flags=ONGOING_EVENT\|ONLY_ALERT_ONCE`、`actions=1`、`android.title=剩余通用流量 77.3GB`；开关关→开一次后立即重建（`AppGraph.setNotifications` 用现有 `FlowSummary` 重发，无需等下次刷新） | — |
-| S2 | PASS | 设置页关开关 → `schedule` 的 `notificationsEnabled=false`、`active_count: 0`、`dumpsys activity services` 为 `(nothing)`、`nextAlarmAt`/`lastAttemptAt`/`lastSuccessAt` 全不变；再开回 true → 通知立即重建 | — |
+| S2 | PASS | 设置页关开关 → `notificationsEnabled=false`、`active_count: 0`、`dumpsys activity services`=`(nothing)`；随后点首页「立即刷新」（MANUAL，关通知态）→ `lastAttemptAt` 13:47:51→14:02:02Z 且 `lastSuccessAt` 同刻、`nextAlarmAt`=14:02:02+15min=14:17:02Z（调度继续），activity 通知仍 0；再开回 true → 立即重建 1 条（id=1001，title 含 77.3GB） | — |
 | S7 | PASS（可断言替代） | `device.SettingsEntryTest` 4 例：白名单 Intent 仅列表页且无 `package:` data（非静默申请）、精确闹钟 Intent 带 `package:<pkg>`、兜底 apps-details 可解析；真机设置页引导按钮渲染可见 | 交互层人工确认：`adb shell am start -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS` |
 | S10 | PASS（可断言替代） | `device.NotifyPermissionTest` 2 例：按设备真实授权态断言 `SHOW` / `SKIP_PERMISSION_DENIED`；开关关后活动通知无 1001 条目；`onPermissionDenied()` 不抛 | 真实拒绝路径（需用户在系统弹窗点拒绝）：`adb shell pm revoke com.keke.telecomflow android.permission.POST_NOTIFICATIONS` 后重跑该类 |
 | S14 | PASS（进程存活面）/ pending（进程死亡面） | `net.ConnectivityDispatcherTest` 2 例证明回连→一次 `CONNECTIVITY`（抖合并、异常不崩）；`CoordinatorFlowTest#request_connectivityWithoutCredential_…` 证明无凭据时回连不出网 | 进程死亡面：`adb shell am force-stop com.keke.telecomflow` → 开关飞行模式再恢复 → `tools/probe_device.sh netstats` 两次差值为 0，下一次出网在 `nextAlarmAt` 到点 |
@@ -4488,7 +4492,11 @@ python3 tools/pb_state.py /tmp --field lastAttemptAt # 只取值，便于前后 
 # 7) 近似出网证据（仅辅助，主证据读状态文件）
 "$ADB" shell dumpsys netstats detail | grep -A3 "$PKG" | head -20
 
-# 8) RAWCACHE：debug 应存在，releaseLike 断言不存在
+# 8) BOOT_COMPLETED：protected broadcast，只有系统能发；shell 端 am broadcast 一律被拒（不是「通过」）。
+#    等价验证：instrumentation 直调 BootReceiver.onReceive(context, Intent(ACTION_BOOT_COMPLETED)) 后读状态。
+#    计划项：device.BootRebuildTest（M3 回填）
+
+# 9) RAWCACHE：debug 应存在，releaseLike 断言不存在
 "$ADB" shell run-as $PKG sh -c 'ls -l cache/last_raw.json'
 ```
 

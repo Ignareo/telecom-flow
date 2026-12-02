@@ -126,8 +126,11 @@ class RefreshGateTest {
     }
 
     /**
-     * N9：六类 Skip 都不得推进 lastAttemptAt。断言方式是**状态层**的——
-     * 调用前后对同一份状态做字段比对（`shouldRun` 是纯函数，不持有 store，因此用「返回值 + 状态副本」双证）。
+     * N9 的**判定层**：六类 Skip 的 verdict 逐类正确（QUIET_HOURS 用 03:00 的 now）。
+     *
+     * 「Skip 不写 `lastAttemptAt`」是**状态层**断言，落在 `CoordinatorFlowTest` 的
+     * `skip_*_writesNothing`（fake store 的 `update` 调用次数 = 0 + 四字段前后相等）。
+     * 纯函数不会改入参，在此比对状态副本属自比式断言，已删除。
      */
     @Test
     fun allSkipReasons_keepLastAttemptAt() {
@@ -148,20 +151,8 @@ class RefreshGateTest {
         // 静默期用例需要落在 00:00–07:00：单独用 03:00 的 now
         for (case in cases) {
             val effectiveNow = if (case.expected == Reason.QUIET_HOURS) at(3) else now
-            val snapshot = listOf(
-                case.state.lastAttemptAt, case.state.lastSuccessAt,
-                case.state.failStreak, case.state.nextEligibleAt,
-            )
             val verdict = shouldRun(effectiveNow, case.state, case.trigger, case.online, case.token)
             assertTrue("期望 ${case.expected}，实际 $verdict", verdict is Verdict.Skip && verdict.reason == case.expected)
-            assertEquals(
-                "Skip 前后四字段必须一致（lastAttemptAt/lastSuccessAt/failStreak/nextEligibleAt）",
-                snapshot,
-                listOf(
-                    case.state.lastAttemptAt, case.state.lastSuccessAt,
-                    case.state.failStreak, case.state.nextEligibleAt,
-                ),
-            )
         }
     }
 

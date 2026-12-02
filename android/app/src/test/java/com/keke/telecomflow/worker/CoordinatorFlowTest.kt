@@ -130,6 +130,66 @@ class CoordinatorFlowTest {
     }
 
     @Test
+    fun skip_quietHours_writesNothing_andNeverPosts() = runBlocking {
+        // 00:30 CST：静默期内，定时类触发一律 Skip(QUIET_HOURS)（N1 / N9）
+        val quietNow = Instant.parse("2026-02-28T16:30:00Z")
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(4)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(3)),
+            failStreak = 1,
+            nextEligibleAt = null,
+            quietHoursEnabled = true,
+        )
+        val h = harness(initial = initial, now = quietNow)
+
+        assertEquals(RunReport.Skipped(Reason.QUIET_HOURS), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertSkipWroteNothing(h, initial)
+    }
+
+    @Test
+    fun skip_needsReimport_writesNothing_andNeverPosts() = runBlocking {
+        // needsReimport 已在位（X201 之后）：Skip 既不推进 lastAttemptAt，也不重复落任何字段
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(5)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(5)),
+            failStreak = 2,
+            needsReimport = true,
+            reimportPrompted = true,
+        )
+        val h = harness(initial = initial)
+
+        assertEquals(RunReport.Skipped(Reason.NEEDS_REIMPORT), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertSkipWroteNothing(h, initial)
+    }
+
+    @Test
+    fun skip_backoff_writesNothing_andNeverPosts() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofHours(1)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(1)),
+            failStreak = 1,
+            nextEligibleAt = baseNow.plus(Duration.ofMinutes(30)),
+        )
+        val h = harness(initial = initial)
+
+        assertEquals(RunReport.Skipped(Reason.BACKOFF), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertSkipWroteNothing(h, initial)
+    }
+
+    @Test
+    fun skip_tooSoon_writesNothing_andNeverPosts() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofMinutes(20)),
+            lastSuccessAt = baseNow.minus(Duration.ofMinutes(2)),
+            failStreak = 0,
+        )
+        val h = harness(initial = initial)
+
+        assertEquals(RunReport.Skipped(Reason.TOO_SOON), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertSkipWroteNothing(h, initial)
+    }
+
+    @Test
     fun x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt() = runBlocking {
         val initial = ScheduleState(
             lastAttemptAt = baseNow.minus(Duration.ofHours(2)),
@@ -321,6 +381,19 @@ class CoordinatorFlowTest {
         override fun onPermissionDenied() {
             cancels += 1
         }
+    }
+
+    /** N9 的统一断言：Skip 必须零写（store.update 调用 0 次）、零出网，且调度四字段与执行前逐字段相等。 */
+    private suspend fun assertSkipWroteNothing(h: Harness, initial: ScheduleState) {
+        assertEquals("Skip 不得调用 store.update", 0, h.store.updateCalls)
+        assertTrue("Skip 不得有写入", h.store.updates.isEmpty())
+        assertTrue("Skip 不得有副作用事件", h.events.isEmpty())
+        assertEquals("Skip 不得出网", 0, h.posts)
+        val after = h.store.load()
+        assertEquals(initial.lastAttemptAt, after.lastAttemptAt)
+        assertEquals(initial.lastSuccessAt, after.lastSuccessAt)
+        assertEquals(initial.failStreak, after.failStreak)
+        assertEquals(initial.nextEligibleAt, after.nextEligibleAt)
     }
 
     private suspend fun harness(
