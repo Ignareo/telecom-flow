@@ -240,9 +240,13 @@ def check_response(parsed):
             header.get("reason"),
         )
     result_code = response_data.get("resultCode")
-    if result_code != "0000":
-        return False, "resultCode=%s headerInfos.code=%s" % (result_code, header.get("code"))
-    if not isinstance(response_data.get("data"), dict):
+    header_code = header.get("code")
+    data = response_data.get("data")
+    # 成功码规范在 responseData.resultCode；个别响应只在 headerInfos.code 上给成功码。
+    success = result_code == "0000" or (result_code is None and header_code == "0000")
+    if not success:
+        return False, "resultCode=%s headerInfos.code=%s" % (result_code, header_code)
+    if not isinstance(data, dict):
         return False, "responseData.data 缺失或不是对象"
     return True, "ok"
 

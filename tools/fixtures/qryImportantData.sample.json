@@ -1,0 +1,86 @@
+{
+  "_fixture": {
+    "source": "synthetic-from-spec",
+    "sanitized": false,
+    "note": "占位结构按 PLAN.md §5.3 构造，仅用于把 App 侧解析/渲染链路跑通；不是真实响应。拿到凭据后执行 python3 tools/fetch_sample.py 会用真实响应脱敏覆盖本文件。",
+    "placeholders": "<PHONE> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
+    "v2_checks": {
+      "sms_node_present": "未验证（待真实响应）",
+      "flow_list_branches": 4
+    }
+  },
+  "headerInfos": {
+    "code": "0000",
+    "reason": "成功"
+  },
+  "responseData": {
+    "resultCode": "0000",
+    "data": {
+      "flowInfo": {
+        "totalAmount": {
+          "used": 1048576,
+          "balance": 20971520,
+          "over": 0
+        },
+        "commonFlow": {
+          "used": 1048576,
+          "balance": 20971520,
+          "over": 0
+        },
+        "specialAmount": {
+          "used": 524288,
+          "balance": 10485760
+        },
+        "flowList": [
+          {
+            "title": "国内通用流量",
+            "leftTitle": "已用",
+            "leftTitleHh": "1.00GB",
+            "rightTitle": "剩余",
+            "rightTitleHh": "20.00GB",
+            "rightTitleEnd": ""
+          },
+          {
+            "title": "国内通用流量（超出）",
+            "leftTitle": "超出",
+            "leftTitleHh": "0.50GB",
+            "rightTitle": "剩余",
+            "rightTitleHh": "0.00GB",
+            "rightTitleEnd": "0.00GB/0.50GB"
+          },
+          {
+            "title": "国内通用流量（达量降速）",
+            "leftTitle": "已用",
+            "leftTitleHh": "40.00GB",
+            "rightTitle": "达量降速",
+            "rightTitleHh": "",
+            "rightTitleEnd": ""
+          },
+          {
+            "title": "定向流量",
+            "leftTitle": "",
+            "leftTitleHh": "",
+            "rightTitle": "",
+            "rightTitleHh": "",
+            "rightTitleEnd": ""
+          }
+        ]
+      },
+      "voiceInfo": {
+        "voiceDataInfo": {
+          "used": 12,
+          "balance": 88,
+          "total": 100
+        }
+      },
+      "balanceInfo": {
+        "indexBalanceDataInfo": {
+          "balance": "45.60"
+        }
+      },
+      "smsInfo": {
+        "left": 30
+      }
+    }
+  }
+}

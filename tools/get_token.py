@@ -2,7 +2,7 @@
 """电脑端登录脚本：POST userLoginNormal → tools/token_v2.json + 终端打印同一份 JSON。
 
 用法：
-    export TELECOM_PHONE=18900001234
+    export TELECOM_PHONE=13800000000
     export TELECOM_PWD='服务密码'      # 或写入 tools/.env（chmod 600）
     python3 tools/get_token.py
 
@@ -76,7 +76,7 @@ def shift(text, delta=2):
 
 
 def mask_phone(phone):
-    """中间 4 位打码：18900001234 → 189****1234。"""
+    """中间 4 位打码：13800000000 → 138****0000。"""
     if len(phone) != 11:
         return phone[:3] + "****" + phone[-4:]
     return phone[:3] + "****" + phone[7:]
@@ -316,15 +316,24 @@ def classify_login(text):
     if not isinstance(parsed, dict):
         return "bad", "响应顶层不是对象"
 
+    # 成功码可能在 responseData.resultCode，也可能在 headerInfos.code（查询接口即后者）。
     result_code = find_key(parsed, "resultCode")
+    header = parsed.get("headerInfos")
+    if isinstance(header, dict):
+        header_code = header.get("code")
+    else:
+        header_code = None
+    if result_code is None:
+        result_code = header_code
+
     reason = find_key(parsed, "reason") or find_key(parsed, "resultDesc") or ""
     text_all = collect_text(parsed)
     if result_code is not None and str(result_code) != "0000":
         if has_sms_hint(text_all):
-            return "sms", "resultCode=%s，服务端要求短信/设备验证：%s" % (result_code, reason)
+            return "sms", "code=%s，服务端要求短信/设备验证：%s" % (result_code, reason)
         if has_auth_hint(text_all):
-            return "auth", "resultCode=%s，凭据被拒：%s" % (result_code, reason)
-        return "fail", "resultCode=%s，登录失败：%s" % (result_code, reason)
+            return "auth", "code=%s，凭据被拒：%s" % (result_code, reason)
+        return "fail", "code=%s，登录失败：%s" % (result_code, reason)
 
     success = find_key(parsed, "loginSuccessResult")
     token = None
@@ -337,7 +346,9 @@ def classify_login(text):
     if not token:
         if has_sms_hint(text_all):
             return "sms", "响应未含 token，且出现短信/验证提示：%s" % text_all[:200]
-        return "bad", "resultCode=%s 但未找到 token" % result_code
+        if result_code is None:
+            return "bad", "响应既无 resultCode 也无 token"
+        return "bad", "code=%s 但未找到 token" % result_code
 
     province = None
     city = None
@@ -422,7 +433,11 @@ def resolve_password(args, env_values):
         return password
     if args.dry_run:
         return DRY_RUN_PASSWORD
-    return getpass.getpass("服务密码（不回显）: ")
+    try:
+        return getpass.getpass("服务密码（不回显）: ")
+    except (EOFError, KeyboardInterrupt):
+        print("", file=sys.stderr)
+        return ""
 
 
 def main(argv):
@@ -465,13 +480,13 @@ def main(argv):
 
     kind, result = classify_login(text)
     if kind == "sms":
-        print("需要短信/设备验证，无法自动登录：%s" % result, file=sys.stderr)
+        print("登录未完成（需人工完成短信/设备验证）：%s" % result, file=sys.stderr)
         return EXIT_SMS_REQUIRED
     if kind == "auth":
-        print("凭据被拒：%s" % result, file=sys.stderr)
+        print("登录失败（凭据被拒）：%s" % result, file=sys.stderr)
         return EXIT_AUTH_REJECTED
     if kind == "fail":
-        print("登录失败：%s" % result, file=sys.stderr)
+        print("登录失败（服务端返回错误）：%s" % result, file=sys.stderr)
         return EXIT_AUTH_REJECTED
     if kind == "bad":
         print("响应无法识别（HTTP %s）：%s" % (status, result), file=sys.stderr)
