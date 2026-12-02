@@ -183,6 +183,19 @@ class CoordinatorFlowTest {
     }
 
     @Test
+    fun request_connectivityWithoutCredential_doesNotEnqueue_andMarksReimport() = runBlocking {
+        // 首装 / 凭据损坏：CONNECTIVITY 与其它触发源一样走闸门，不因回连就出网（S14 前提，N9）
+        val h = harness(hasCredential = false)
+        h.coordinator.request(Trigger.CONNECTIVITY)
+
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertEquals(0, h.posts)
+        assertTrue(h.store.load().needsReimport)   // 只有 needsReimport 落盘，调度四字段不动
+        assertEquals(0, h.store.load().failStreak)
+        assertNull(h.store.load().lastAttemptAt)
+    }
+
+    @Test
     fun success_clearsBackoffAndFailStreak() = runBlocking {
         val initial = ScheduleState(
             lastAttemptAt = baseNow.minus(Duration.ofHours(2)),
@@ -233,8 +246,8 @@ class CoordinatorFlowTest {
         override fun now(): Instant = fixed
     }
 
-    private class FakeCredentials(private val credential: AuthCredential) : CredentialRepository {
-        override suspend fun read(): AuthCredential = credential
+    private class FakeCredentials(private val credential: AuthCredential?) : CredentialRepository {
+        override suspend fun read(): AuthCredential? = credential
         override suspend fun write(credential: AuthCredential) = Unit
         override suspend fun clear() = Unit
     }
@@ -315,6 +328,7 @@ class CoordinatorFlowTest {
         now: Instant = baseNow,
         online: Boolean = true,
         outcome: ApiOutcome = successOutcome(),
+        hasCredential: Boolean = true,
     ): Harness {
         val active = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = active
@@ -334,7 +348,7 @@ class CoordinatorFlowTest {
             harness.stateAtPost = store.load()
         }
         val coordinator = RefreshCoordinator(
-            credentials = FakeCredentials(credential(now)),
+            credentials = FakeCredentials(if (hasCredential) credential(now) else null),
             scheduleStore = store,
             api = api,
             enqueuer = enqueuer,

@@ -13,6 +13,7 @@ import com.keke.telecomflow.data.authDataStore
 import com.keke.telecomflow.data.flowDataStore
 import com.keke.telecomflow.data.scheduleDataStore
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.OkHttpTelecomApi
 import com.keke.telecomflow.net.TelecomApi
 import com.keke.telecomflow.notify.OngoingNotifier
@@ -80,6 +81,11 @@ class AppGraph(context: Context) {
         )
     }
 
+    /** 回连补刷（§4.5）：只在进程存活期间有效，进程被杀后由 alarm / periodic 兜底（S14）。 */
+    val networkMonitor: NetworkMonitor by lazy {
+        NetworkMonitor(appContext, scope, refreshCoordinator)
+    }
+
     val flowSummary: Flow<FlowSummary?> get() = flowStore.summary
 
     /** 设置页写点（§6.4）：先落 `ScheduleState`，再 `UPDATE` periodic，最后统一重算 alarm。 */
@@ -94,10 +100,19 @@ class AppGraph(context: Context) {
         alarmScheduler.scheduleQuietly()
     }
 
-    /** 通知开关只影响展示层：关 → 立即 cancel 且不重建；调度与 alarm 不受影响（N2）。 */
+    /**
+     * 通知开关只影响展示层（PLAN §7.6）：关 → 立即 cancel 且不重建；开 → 用现有 `FlowSummary`
+     * 立刻恢复常驻通知，不必等下一次成功刷新。调度与 alarm 全程不受影响（N2）。
+     */
     suspend fun setNotifications(enabled: Boolean) {
         scheduleStore.update { it.copy(notificationsEnabled = enabled) }
-        if (!enabled) notifier.cancel()
+        if (enabled) {
+            flowStore.read()?.let { summary ->
+                notifier.update(summary, enabled = true, now = clock.now())
+            }
+        } else {
+            notifier.cancel()
+        }
     }
 
     suspend fun setExactAlarm(enabled: Boolean) {

@@ -2013,30 +2013,75 @@ import android.net.Network
 import android.util.Log
 import com.keke.telecomflow.worker.RefreshCoordinator
 import com.keke.telecomflow.worker.Trigger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 回连补刷：只在进程存活期间有效（PLAN §7.3 / §7.9）。进程被杀后回调随进程消失，
- * 不承诺即时补刷，等下一次 alarm / periodic（S14）。
- * 回连仍走同一闸门：静默期 / 退避 / 最小间隔 / 防抖照样拦截，只把触发源记成 CONNECTIVITY。
+ * 回连事件 → `Trigger.CONNECTIVITY` 的唯一去重层（纯 Kotlin，可单测）。
+ *
+ * 系统在切网 / 回连 / Wi-Fi 与蜂窝互换时会连续回调多次；这里用「同一时刻只允许一个
+ * CONNECTIVITY 请求在途」把抖动合并成一次。真正的节奏控制（静默期 / 退避 / 最小间隔 /
+ * 30 秒防抖）仍由权威闸门负责——本类不读、不写任何调度状态。
  */
-class NetworkMonitor(
-    private val context: Context,
+class ConnectivityDispatcher(
     private val scope: CoroutineScope,
-    private val coordinator: RefreshCoordinator,
+    private val request: suspend (Trigger) -> Unit,
+    private val onMerged: () -> Unit = {},
+    private val onFailure: (Throwable) -> Unit = {},
 ) {
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            scope.launch {
-                runCatching { coordinator.request(Trigger.CONNECTIVITY) }
-                    .onFailure { Log.w(TAG, "回连补刷入队失败", it) }
+    private val inFlightInProgress = AtomicBoolean(false)
+
+    /** 在途标志只用于合并抖动，不是闸门状态。 */
+    val inFlight: Boolean get() = inFlightInProgress.get()
+
+    fun onAvailable() {
+        if (!inFlightInProgress.compareAndSet(false, true)) {
+            onMerged()
+            return
+        }
+        scope.launch {
+            try {
+                request(Trigger.CONNECTIVITY)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFailure(e)          // 回连补刷失败不得拖垮进程；链路由 alarm / periodic 兜底
+            } finally {
+                inFlightInProgress.set(false)
             }
         }
     }
+}
 
-    /** 注册默认网络回调；失败只记日志，不影响 alarm / periodic 主链。 */
+/**
+ * 回连补刷（PLAN §7.3 / §7.9 / S14）：只在进程存活期间有效。
+ *
+ * 进程被杀后回调随进程消失——**明确不承诺**即时补刷，等下一次 alarm / periodic 到点（S14 的负向面）。
+ * 注册失败只记日志，不影响 alarm 与 periodic 主链。
+ */
+class NetworkMonitor(
+    private val context: Context,
+    scope: CoroutineScope,
+    coordinator: RefreshCoordinator,
+) {
+
+    private val dispatcher = ConnectivityDispatcher(
+        scope = scope,
+        request = { trigger -> coordinator.request(trigger) },
+        onMerged = { Log.i(TAG, "回连抖动合并：上一次 CONNECTIVITY 请求仍在途") },
+        onFailure = { e -> Log.w(TAG, "回连补刷入队失败", e) },
+    )
+
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            dispatcher.onAvailable()
+        }
+    }
+
+    /** 唯一注册点：`TelecomFlowApp.onCreate()`。重复调用会覆盖同一回调实例，不堆重复回调。 */
     fun start() {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { manager.registerDefaultNetworkCallback(callback) }
@@ -2046,6 +2091,7 @@ class NetworkMonitor(
     fun stop() {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { manager.unregisterNetworkCallback(callback) }
+            .onFailure { Log.w(TAG, "注销 NetworkCallback 失败", it) }
     }
 
     private companion object {
@@ -2054,9 +2100,13 @@ class NetworkMonitor(
 }
 ```
 
-注册点唯一：`TelecomFlowApp.onCreate()` 在建好容器后 `graph.networkMonitor.start()`（不阻塞主线程）。`CONNECTIVITY` 与 `SCHEDULED` / `BOOT` / `RESUME_UNLOCK` 共用同一 unique work 链（`KEEP`），因此回连瞬间不会与在途刷新并发。
+两层分开的理由：`ConnectivityDispatcher` 是纯 Kotlin 的去重层（系统一次切网会连续回调多次，这里合并成一次），
+`NetworkMonitor` 只做 Android 粘合（注册/注销默认网络回调）。注册点唯一：`TelecomFlowApp.onCreate()`；
+回连仍走同一闸门（静默期 / 退避 / 最小间隔 / 防抖照旧拦截），只把触发源记成 `CONNECTIVITY`。
+失败一律 `onFailure` 上报 + `Log.w`，绝不因一次回连补刷失败拖垮进程（alarm / periodic 兜底）。
 
----
+> S14 的负向面（进程死亡后无回调、等下一次 alarm）属生命周期断言，进程内无法用单测证明，
+> 判据是「force-stop 后恢复网络，`netstats` 无新增出网，下一次出网发生在 `nextAlarmAt` 到点」。
 
 ## 5. 调度层
 
@@ -4353,6 +4403,8 @@ sequenceDiagram
 | S22（M2 本轮） | MANUAL 在静默期内入队、定时类不入队；`request()` 永不出网点（只入队）；退避窗口内 MANUAL 可出网并对 X201 退出退避 | `#request_manualInQuietHours_enqueues_butScheduledDoesNot` / `#request_neverPostsDirectly_onlyEnqueues` / `#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | 同上 |
 | S23（M2 本轮） | unique work 名与策略：`refresh-once`/`refresh-periodic` 常量、`MANUAL=APPEND_OR_REPLACE` 其余 `KEEP`（5 个 Trigger 逐格）、input trigger 往返、周期硬下限 15 分钟不写 0 | `worker.WorkEnqueuerPolicyTest`（4 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.WorkEnqueuerPolicyTest"` |
 | S24（M2 本轮） | 通知开关/权限三态判定：开关关=CANCEL（即使有权限）、开关开+权限拒=降级不展示、开关开+有权限=SHOW | `notify.NotifyActionTest`（3 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.notify.NotifyActionTest"` |
+| S25（M2 尾巴） | 回连去重：在途时重复 `onAvailable` 合并（只发 1 次 `CONNECTIVITY` 请求），完成后可再次触发；请求抛异常时上报 `onFailure`、不冒泡、不卡死 | `net.ConnectivityDispatcherTest#repeatedCallbacks_whileInFlight_requestOnlyOnce` / `#failure_doesNotLeaveTheGateStuck_andIsReportedNotThrown` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.net.ConnectivityDispatcherTest"` |
+| S26（M2 尾巴） | 无凭据时 `CONNECTIVITY` 与其它触发源一致：不入队、不出网、只落 `needsReimport`，调度四字段不变 | `worker.CoordinatorFlowTest#request_connectivityWithoutCredential_doesNotEnqueue_andMarksReimport` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest"` |
 
 `S17` / `N11` 配套的两个断言方向：**闸门侧**用 `SCHEDULED_SKEW` 容忍 5 秒内的提前投递（`-3 s` → `Run`，避免早触发被判 `TOO_SOON` 而空转一个周期；`-6 s` 超出容差 → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变）；**排程侧**用 `MIN_ALARM_LEAD` 保证候选不落在过去（`nextAlarmCandidate` 末尾的 `maxOf(候选, now + MIN_ALARM_LEAD)`）。`lastAttemptAt = now + 1 h`（非静默期注入，如 14:00）时 `clockRewound` 守卫生效 → `Run`，与上面两例一起构成 N11 的三例。两条都在上表各有一行。
 
@@ -4365,10 +4417,12 @@ sequenceDiagram
 | `device.RawCacheTest` | N6 | `releaseLike` 变体下刷新若干次，`run-as` 断言 `cache/last_raw.json` 不存在；debug 变体断言存在 |
 | `device.NotificationSwitchTest` | S1/S2/N2 | `dumpsys notification --noredact` 只读**活动通知**段；`dumpsys activity services` 无自建服务 |
 | `device.AlarmChainTest` | S7/S13/N9 | `dumpsys alarm` 有且仅有一条本应用条目；撤销精确闹钟授权后仍有一条 |
-| `device.ManualAppendTest` | S15 | 用 `EventListener` 计数 POST；`< 30 s` 追加时计数不变 |
+| `device.ManualAppendTest`（已落地） | S15 | 两次 `enqueueOnce(MANUAL)` 后 `getWorkInfosForUniqueWork("refresh-once")` 非空、非终态记录 ∈ 1..2（同一条链最多「在跑一条 + 排队一条」）、最新一条不是 `CANCELLED`；测试结束 `cancelUniqueWork` 清场。「< 30 s 无第二次 POST」由 `CoordinatorFlowTest#skip_debounced_insideThirtySeconds_writesNothing` 覆盖 |
 | `device.ProcessDeathTest` | S14 | `am force-stop` 后恢复网络，`netstats` 无新增出网 |
 | `device.PermissionTest` | S10 | 拒绝 `POST_NOTIFICATIONS` 后无崩溃、通知取消、组件仍刷新 |
 | `device.WidgetHotZoneTest` | 小组件 2 热区（P7） | 主体 → `MainActivity`；右上图标 → 不启动 Activity 且请求计数 +1 |
+| `device.SettingsEntryTest`（已落地） | S7 白名单 / 精确闹钟引导 | 只断言 `SettingsIntents` 的 action 与 data：白名单 `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` 且**无 `package:` data**（即「跳系统页」而非静默申请）；精确闹钟 `ACTION_REQUEST_SCHEDULE_EXACT_ALARM` + `package:<pkg>`；兜底 apps details 可解析。不打开系统设置、不改设备状态 |
+| `device.NotifyPermissionTest`（已落地） | S10 / N2 | 用设备**真实**授权态驱动 `notifyAction`：有权限 → `SHOW`、被拒 → `SKIP_PERMISSION_DENIED`；开关关 → `CANCEL`，且 `OngoingNotifier.update(enabled=false)` 后 `NotificationManager.activeNotifications` 无 1001 条目、`onPermissionDenied()` 不抛 |
 
 运行方式（示例）：
 
@@ -4378,6 +4432,28 @@ cd android
   -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.BackgroundRecoveryTest
 ./gradlew :app:connectedReleaseLikeAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.KeystoreRecoveryTest
+```
+
+**M2 收口时 S 矩阵剩余 5 行的状态（真机证据取 `10AG960U320021M`，2026-12-02 21:47–21:55）**
+
+| 行 | 状态 | 断言与证据 | 若未闭合：首条补测命令 |
+|---|---|---|---|
+| S1 | PASS | `tools/probe_device.sh notify` → `active_count: 1`、`id=1001`、`channel=flow_ongoing`、`flags=ONGOING_EVENT\|ONLY_ALERT_ONCE`、`actions=1`、`android.title=剩余通用流量 77.3GB`；开关关→开一次后立即重建（`AppGraph.setNotifications` 用现有 `FlowSummary` 重发，无需等下次刷新） | — |
+| S2 | PASS | 设置页关开关 → `schedule` 的 `notificationsEnabled=false`、`active_count: 0`、`dumpsys activity services` 为 `(nothing)`、`nextAlarmAt`/`lastAttemptAt`/`lastSuccessAt` 全不变；再开回 true → 通知立即重建 | — |
+| S7 | PASS（可断言替代） | `device.SettingsEntryTest` 4 例：白名单 Intent 仅列表页且无 `package:` data（非静默申请）、精确闹钟 Intent 带 `package:<pkg>`、兜底 apps-details 可解析；真机设置页引导按钮渲染可见 | 交互层人工确认：`adb shell am start -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS` |
+| S10 | PASS（可断言替代） | `device.NotifyPermissionTest` 2 例：按设备真实授权态断言 `SHOW` / `SKIP_PERMISSION_DENIED`；开关关后活动通知无 1001 条目；`onPermissionDenied()` 不抛 | 真实拒绝路径（需用户在系统弹窗点拒绝）：`adb shell pm revoke com.keke.telecomflow android.permission.POST_NOTIFICATIONS` 后重跑该类 |
+| S14 | PASS（进程存活面）/ pending（进程死亡面） | `net.ConnectivityDispatcherTest` 2 例证明回连→一次 `CONNECTIVITY`（抖合并、异常不崩）；`CoordinatorFlowTest#request_connectivityWithoutCredential_…` 证明无凭据时回连不出网 | 进程死亡面：`adb shell am force-stop com.keke.telecomflow` → 开关飞行模式再恢复 → `tools/probe_device.sh netstats` 两次差值为 0，下一次出网在 `nextAlarmAt` 到点 |
+| S15 | PASS | `device.ManualAppendTest`（同一条 unique 链、非终态 1..2、最新非 CANCELLED）+ `WorkEnqueuerPolicyTest#oncePolicy_manualAppendsOthersKeep`（策略逐格）+ `CoordinatorFlowTest#skip_debounced_insideThirtySeconds_writesNothing`（<30 s 无第二次 POST） | — |
+
+**无 UTP 依赖时的运行方式（本机实测）**：`connectedDebugAndroidTest` 会去 Maven 拉
+`org.junit.platform:junit-platform-launcher`（UTP 依赖），本机 toolchain 无外网时失败。等价做法是先装
+`app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`，再用 `am instrument` 直跑：
+
+```bash
+adb -s <serial> install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s <serial> shell am instrument -w \
+  -e class com.keke.telecomflow.device.SettingsEntryTest,com.keke.telecomflow.device.NotifyPermissionTest,com.keke.telecomflow.device.ManualAppendTest \
+  com.keke.telecomflow.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 `releaseLike` 变体必须参与 instrumentation：N6/N7 只能用「`debuggable=true` 但 `RAW_CACHE_ENABLED=false` / 与 release 同 minify」的变体做等价证明（真 release 无法 `run-as`）。为此 `android/app/build.gradle.kts` 不需要额外配置——`releaseLike` 本身 `isDebuggable = true`，`connectedReleaseLikeAndroidTest` 任务由 AGP 按 buildType 自动生成。

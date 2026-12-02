@@ -34,6 +34,12 @@ class TelecomFlowApp : Application() {
                 Log.w(TAG, "periodic 重排失败", e)
             }
         }
+        // 回连补刷：注册失败只记日志，不影响 alarm / periodic 主链（PLAN §7.9）
+        try {
+            graph.networkMonitor.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "回连回调注册失败", e)
+        }
     }
 
     private companion object {

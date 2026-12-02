@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import com.keke.telecomflow.ui.SettingsIntents
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -64,22 +65,17 @@ class MainActivity : ComponentActivity() {
     /** 精确刷新开关：只跳系统授权页，不静默申请（PLAN §7.7）。 */
     fun requestExactAlarm() {
         try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    Uri.parse("package:$packageName"),
-                ),
-            )
+            startActivity(SettingsIntents.exactAlarmRequest(packageName))
         } catch (e: Exception) {
             Log.w(TAG, "精确闹钟授权页不可用，跳应用详情页", e)
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            startActivity(SettingsIntents.appDetails(packageName))
         }
     }
 
     /** 电池优化白名单：只引导到系统列表页，不静默申请（PLAN §7.7）。 */
     fun requestBatteryWhitelist() {
         try {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            startActivity(SettingsIntents.batteryWhitelist())
         } catch (e: Exception) {
             Log.w(TAG, "电池优化页不可用，跳系统设置", e)
             startActivity(Intent(Settings.ACTION_SETTINGS))
