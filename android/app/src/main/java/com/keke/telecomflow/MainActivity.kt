@@ -1,37 +1,37 @@
 package com.keke.telecomflow
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import com.keke.telecomflow.ui.AppRoot
+import com.keke.telecomflow.ui.TelecomFlowTheme
 
-/**
- * 唯一 Activity（edge-to-edge 宿主）。
- *
- * M0 只保留最小可启动壳，用于验证 `:app:assembleDebug` 与首装冷启动；
- * M1 由 §6.1 的 `AppRoot`（三页导航 + 通知权限 + 设置回调）整体替换本文件内容。
- */
 class MainActivity : ComponentActivity() {
 
+    private val graph: AppGraph by lazy { (application as TelecomFlowApp).graph }
+
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* M2 在此把拒绝结果交给 OngoingNotifier 降级 */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.padding(24.dp),
-                    )
-                }
+            TelecomFlowTheme {
+                AppRoot(graph = graph, onRequestNotificationPermission = ::requestNotificationPermission)
             }
+        }
+    }
+
+    /** 只允许前台 Activity 申请；后台 Worker 只检测授权状态并降级（PLAN §7.6）。 */
+    fun requestNotificationPermission() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

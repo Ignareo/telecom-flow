@@ -5,7 +5,16 @@ import android.app.Application
 /**
  * 应用进程入口。
  *
- * M0 只是可启动的空壳：建通知渠道、装配 `AppGraph`、触发一次静默恢复
- * 由 M1 按 §6.1 落地，本阶段不做任何 IO，保证冷启动零副作用。
+ * M1：只装配 `AppGraph`，不在主线程做 I/O、不触发后台恢复；
+ * M2 在此补 `recoverIfNeeded()` / `ensurePeriodic()` / `networkMonitor.start()`（§6.1）。
  */
-class TelecomFlowApp : Application()
+class TelecomFlowApp : Application() {
+
+    lateinit var graph: AppGraph
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = AppGraph(this)
+    }
+}
