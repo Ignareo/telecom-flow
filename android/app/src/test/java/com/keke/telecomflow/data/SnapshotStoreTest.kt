@@ -46,6 +46,14 @@ class SnapshotStoreTest {
     }
 
     @Test
+    fun earlierDate_doesNotBreakAscendingOrder() {
+        // R2：时间回拨（时区/系统时钟异常）→ 保持缓冲原样，不把旧日期插到末尾
+        val newer = snap(date = day)                    // 缓冲最后一条 12-02
+        val earlier = snap(date = day.minusDays(1))     // 迟到的 12-01
+        assertEquals(SnapshotUpdate.Unchanged, SnapshotRules.update(listOf(newer), earlier))
+    }
+
+    @Test
     fun crossMonth_clearsBuffer() {
         val lastOfMonth = snap(date = LocalDate.of(2026, 11, 30))
         val firstOfNext = snap(date = LocalDate.of(2026, 12, 1))

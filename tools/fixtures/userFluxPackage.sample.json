@@ -14,7 +14,7 @@
         "productOFFName": "202412政企行业大流量套餐，299元/月",
         "shareLink": null,
         "shareLinkType": null,
-        "shareTipDesc": "当前号码181****6236",
+        "shareTipDesc": "当前号码<PHONE>",
         "shareTitle": null
       },
       "productOFFRatable": {
@@ -98,13 +98,13 @@
       },
       "tips": "1.超出流量为有效及过期套外流量的累计使用量。\n2.跨月流量包上月已使用量会计入当月已使用量中。\n3.流量小数点保留两位，小数点后以四舍五入方式进位。\n4.部分畅享套餐为达量减速，非畅享则为普通流量套餐，具体流量使用规则以客户实际在用套餐内容为准。\n5.流量抵扣顺序以各省政策为准，详情可以拨打10000咨询。\n6.每月1-3日为出账期，查询数据与实际或有偏差，请以出账日后查询数据为准。\n7.国际/港澳台漫游流量标准资费（套餐外资费）在详单查询中展示。\n8.爽卡用户当月累计的总流量达30GB后降速至1Mbps，次月自动恢复。\n9.符合流量不清零规则的当月剩余流量，可结转至次月继续使用，次月底未使用完的结转流量将清零。",
       "queryFailInfo": null,
-      "voiceMessage": "尊敬的尾号六二三六用户，您的国内通用流量已使用7.23G,剩余77.3G。,其中全部为主套餐流量。"
+      "voiceMessage": "尊敬的尾号<TAIL>用户，您的国内通用流量已使用7.23G,剩余77.3G。,其中全部为主套餐流量。"
     }
   },
   "_fixture": {
     "source": "real-query-sanitized",
     "sanitized": true,
-    "placeholders": "<PHONE> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
+    "placeholders": "<PHONE> / <TAIL> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
     "note": "占位符不是真实数据；真实响应只能由 tools/fetch_sample.py 生成后入库。",
     "fetched_at": "2026-12-02T23:52:13+08:00",
     "replaced_counts": {},

@@ -1,5 +1,6 @@
 package com.keke.telecomflow.data
 
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -105,19 +106,27 @@ class ScheduleStateStore(
     private suspend fun read(): ScheduleState = read(dataStore.data.first())
 
     private fun read(prefs: Preferences): ScheduleState = ScheduleState(
-        lastAttemptAt = prefs[KEY_LAST_ATTEMPT]?.let(Instant::parse),
-        lastSuccessAt = prefs[KEY_LAST_SUCCESS]?.let(Instant::parse),
+        lastAttemptAt = safeParseInstant(prefs[KEY_LAST_ATTEMPT]),
+        lastSuccessAt = safeParseInstant(prefs[KEY_LAST_SUCCESS]),
         failStreak = prefs[KEY_FAIL_STREAK]?.toInt() ?: 0,
         baseInterval = Duration.ofMinutes(prefs[KEY_BASE_INTERVAL_MIN] ?: Consts.DEFAULT_INTERVAL_MINUTES),
-        nextEligibleAt = prefs[KEY_NEXT_ELIGIBLE]?.let(Instant::parse),
+        nextEligibleAt = safeParseInstant(prefs[KEY_NEXT_ELIGIBLE]),
         needsReimport = prefs[KEY_NEEDS_REIMPORT] ?: false,
         reimportPrompted = prefs[KEY_REIMPORT_PROMPTED] ?: false,
-        nextAlarmAt = prefs[KEY_NEXT_ALARM]?.let(Instant::parse),
+        nextAlarmAt = safeParseInstant(prefs[KEY_NEXT_ALARM]),
         acknowledgedImportId = prefs[KEY_ACK_IMPORT_ID],
         quietHoursEnabled = prefs[KEY_QUIET_ENABLED] ?: true,
         notificationsEnabled = prefs[KEY_NOTIFY_ENABLED] ?: true,
         exactAlarmEnabled = prefs[KEY_EXACT_ENABLED] ?: false,
     )
+
+    /** 坏时间戳（手改 / 旧版本 / 磁盘损坏）按「缺失」处理：返回 null，不让整个状态机崩在解析上。 */
+    private fun safeParseInstant(raw: String?): Instant? {
+        if (raw == null) return null
+        return runCatching { Instant.parse(raw) }
+            .onFailure { Log.w(TAG, "时间戳损坏，按缺失处理：$raw") }
+            .getOrNull()
+    }
 
     private fun write(prefs: MutablePreferences, state: ScheduleState) {
         // DataStore 的 Preferences 不接受 null 赋值：null 语义 = 移除该键
@@ -140,6 +149,7 @@ class ScheduleStateStore(
     }
 
     private companion object {
+        const val TAG = "ScheduleStateStore"
         val KEY_LAST_ATTEMPT = stringPreferencesKey("lastAttemptAt")
         val KEY_LAST_SUCCESS = stringPreferencesKey("lastSuccessAt")
         val KEY_FAIL_STREAK = longPreferencesKey("failStreak")

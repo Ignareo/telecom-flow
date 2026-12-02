@@ -17,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -381,6 +384,73 @@ class CoordinatorFlowTest {
         assertNull(h.writtenSummary)                               // 不写 UI 镜像
     }
 
+    // ---- R2：并发串行 / 重导入原子化 / 成功路径无额外读 ----
+
+    @Test
+    fun concurrentRunOnce_fromTwoWorkChains_postsOnlyOnce() = runBlocking {
+        // 两条 Work 链（ONCE / PERIODIC）同时到点：同一时刻只允许一个事务出网
+        val h = harness()
+        val results = coroutineScope {
+            val a = async { h.coordinator.runOnce(Trigger.SCHEDULED) }
+            val b = async { h.coordinator.runOnce(Trigger.SCHEDULED) }
+            listOf(a, b).awaitAll()
+        }
+
+        assertEquals("两条链并发时只能出网一次", 1, h.posts)
+        assertEquals(1, results.count { it == RunReport.Success })
+        assertEquals(1, results.count { it == RunReport.Skipped(Reason.DEBOUNCED) })
+        // 写入次数 = 成功路径的 attempt + success 两次；后到的那个 Skip 必须零写
+        assertEquals(2, h.store.updateCalls)
+    }
+
+    @Test
+    fun authInvalid_concurrentRunOnce_promptsOnlyOnce_andWritesAtomically() = runBlocking {
+        val h = harness(outcome = ApiOutcome.AuthX201)
+        coroutineScope {
+            val a = async { h.coordinator.runOnce(Trigger.MANUAL) }
+            val b = async { h.coordinator.runOnce(Trigger.MANUAL) }
+            awaitAll(a, b)
+        }
+
+        assertEquals("并发下也只能出网一次", 1, h.posts)
+        assertEquals("重导入入口只提示一次", 1, h.notifier.reimportEntries)
+        // 原子化：attempt + 「重导入三字段」各一次 update，不存在中间态 load-write-load
+        assertEquals(2, h.store.updateCalls)
+        val authWrite = h.store.updates[1]
+        assertTrue(authWrite.needsReimport)
+        assertNull(authWrite.nextEligibleAt)
+        assertTrue("无论通知开关都必须置位，避免重复提示", authWrite.reimportPrompted)
+        assertEquals("X201 不计数", 0, authWrite.failStreak)
+    }
+
+    @Test
+    fun authInvalid_notificationsDisabled_marksPromptedWithoutNotifying() = runBlocking {
+        // 通知关 / 权限被拒的降级面：不发通知，但 reimportPrompted 必须置位（避免每次刷新都重试提示）
+        val h = harness(initial = ScheduleState(notificationsEnabled = false), outcome = ApiOutcome.AuthX201)
+        assertTrue(h.coordinator.runOnce(Trigger.SCHEDULED) is RunReport.Failed)
+
+        assertEquals(0, h.notifier.reimportEntries)
+        val after = h.store.load()
+        assertTrue(after.needsReimport)
+        assertTrue(after.reimportPrompted)
+    }
+
+    @Test
+    fun success_notifierGetsEnabledFromUpdateResult() = runBlocking {
+        // notificationsEnabled=false 的账户：通知层必须收到 false，而不是默认 true
+        val h = harness(initial = ScheduleState(notificationsEnabled = false))
+        assertEquals(RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+
+        assertEquals(false, h.notifier.lastEnabled)
+        assertEquals(
+            "notifier 拿到的开关必须来自成功写返回的新状态",
+            h.store.updates[1].notificationsEnabled,
+            h.notifier.lastEnabled,
+        )
+        // 成功路径不再为取开关多读一次：load = runOnce 入口 1 次 + fake api 记录入参 1 次
+        assertEquals(2, h.store.loadCalls)
+    }
+
     // ---- 支架 ----
 
     private class Harness(
@@ -424,8 +494,12 @@ class CoordinatorFlowTest {
     ) : ScheduleStateRepository {
         val updates = mutableListOf<ScheduleState>()
         var updateCalls = 0
+        var loadCalls = 0
 
-        override suspend fun load(): ScheduleState = inner.load()
+        override suspend fun load(): ScheduleState {
+            loadCalls += 1
+            return inner.load()
+        }
 
         override suspend fun update(transform: (ScheduleState) -> ScheduleState): ScheduleState {
             events += "store.update"
@@ -457,10 +531,12 @@ class CoordinatorFlowTest {
         var reimportEntries = 0
         var updates = 0
         var cancels = 0
+        var lastEnabled: Boolean? = null
 
         override fun update(summary: FlowSummary, enabled: Boolean, now: Instant) {
             events += "notify.update"
             updates += 1
+            lastEnabled = enabled
         }
 
         override fun showReimportEntry() {

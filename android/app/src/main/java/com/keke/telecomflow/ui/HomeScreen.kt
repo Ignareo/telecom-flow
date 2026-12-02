@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,6 +42,7 @@ import com.keke.telecomflow.plan.PlanStatus
 import com.keke.telecomflow.worker.Reason
 import com.keke.telecomflow.worker.RequestOutcome
 import com.keke.telecomflow.worker.Trigger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -140,10 +141,17 @@ fun HomeScreen(
                     onClick = {
                         busy = true
                         scope.launch {
-                            // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
-                            // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
-                            message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
-                            busy = false
+                            try {
+                                // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
+                                // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
+                                message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                message = "刷新失败：${e.javaClass.simpleName}"
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                 ) { Text(if (busy) "刷新中…" else "立即刷新") }
@@ -167,7 +175,13 @@ fun HomeScreen(
             }
         } else {
             item { Text("流量包明细", style = MaterialTheme.typography.titleSmall) }
-            items(summary.items) { detail ->
+            // 稳定 key：带上 index 兜底，运营商若给两条完全同名字段也不会抛 duplicate key
+            itemsIndexed(
+                summary.items,
+                key = { index, detail ->
+                    "${detail.title}|${detail.leftTitle}|${detail.usedKb}|${detail.balanceKb}|$index"
+                },
+            ) { _, detail ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),

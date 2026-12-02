@@ -185,6 +185,16 @@ class FlowParserTest {
         assertEquals(0L, FlowParser.parseSizeKb("1.5B"))    // 1.5 B → 0.0014 KB → 截断为 0
     }
 
+    @Test
+    fun parseSizeKb_prefersUnitMatchOverLeadingBareNumber() {
+        // R2：单位优先——「1月 10GB」不得把开头的 1 当成无单位 KB
+        assertEquals(10L * 1024 * 1024, FlowParser.parseSizeKb("1月 10GB"))
+        // 纯数字（无单位）才按 KB；必须整串是数字，避免混合文案被截半
+        assertEquals(1024L, FlowParser.parseSizeKb("1024"))
+        assertEquals((7.23 * 1024 * 1024).toLong(), FlowParser.parseSizeKb("7.23GB"))
+        assertNull("混合文案里的孤立数字不得当 KB", FlowParser.parseSizeKb("1月 10"))
+    }
+
     /**
      * 真实响应回归（tools/fixtures/qryImportantData.sample.json，numbering 已脱敏）：
      * 数值字段是**字符串**、`commonFlow.total` 是空串、`specialAmount` 与 `smsInfo` 是 null。

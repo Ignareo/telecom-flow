@@ -23,7 +23,7 @@
 ## 2. userFluxPackage 新读到的字段（脱敏）
 
 - `mainProductOFFInfo.productOFFName` = **「202412政企行业大流量套餐，299元/月」**
-- `mainProductOFFInfo.shareTipDesc` = 「当前号码 181****6236」（说明套餐归属本号码）
+- `mainProductOFFInfo.shareTipDesc` = 「当前号码 <PHONE>」（说明套餐归属本号码）
 - `productOFFRatable.ratableResourcePackages[0].title` = 「国内通用流量」，已用 7.23GB / 剩余 77.30GB（91%）
 - 产品级明细 `productInfos`：
   - 「…国内上网含80GB(**群组共享**)（上月结转）」：已用 4.53GB，剩余 0KB，共 4.53GB，**失效 2026-12-31 23:59:59**

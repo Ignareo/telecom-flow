@@ -102,7 +102,7 @@ def shift(text, delta=2):
 
 
 def mask_phone(phone):
-    """中间 4 位打码：13800000000 → 138****0000。"""
+    """中间 4 位打码：保留前 3 位与后 4 位，其余替换为 ****。"""
     if len(phone) != 11:
         return phone[:3] + "****" + phone[-4:]
     return phone[:3] + "****" + phone[7:]

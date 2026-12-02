@@ -69,7 +69,8 @@ class MainActivity : ComponentActivity() {
             startActivity(SettingsIntents.exactAlarmRequest(packageName))
         } catch (e: Exception) {
             Log.w(TAG, "精确闹钟授权页不可用，跳应用详情页", e)
-            startActivity(SettingsIntents.appDetails(packageName))
+            runCatching { startActivity(SettingsIntents.appDetails(packageName)) }
+                .onFailure { fallbackError -> Log.e(TAG, "应用详情页也不可用", fallbackError) }
         }
     }
 
@@ -79,7 +80,8 @@ class MainActivity : ComponentActivity() {
             startActivity(SettingsIntents.batteryWhitelist())
         } catch (e: Exception) {
             Log.w(TAG, "电池优化页不可用，跳系统设置", e)
-            startActivity(Intent(Settings.ACTION_SETTINGS))
+            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                .onFailure { fallbackError -> Log.e(TAG, "系统设置页也不可用", fallbackError) }
         }
     }
 
@@ -89,7 +91,8 @@ class MainActivity : ComponentActivity() {
             startActivity(SettingsIntents.notificationSettings(packageName))
         } catch (e: Exception) {
             Log.w(TAG, "通知设置页不可用，跳应用详情页", e)
-            startActivity(SettingsIntents.appDetails(packageName))
+            runCatching { startActivity(SettingsIntents.appDetails(packageName)) }
+                .onFailure { fallbackError -> Log.e(TAG, "应用详情页也不可用", fallbackError) }
         }
     }
 

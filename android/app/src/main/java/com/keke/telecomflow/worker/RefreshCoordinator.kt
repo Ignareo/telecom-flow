@@ -13,6 +13,8 @@ import com.keke.telecomflow.data.model.ScheduleState
 import com.keke.telecomflow.net.ApiOutcome
 import com.keke.telecomflow.net.TelecomApi
 import com.keke.telecomflow.notify.RefreshNotifier
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
 sealed interface RunReport {
@@ -52,6 +54,13 @@ class RefreshCoordinator(
 ) {
 
     /**
+     * 进程内串行闸（F1 补强）：两条 Work 链（ONCE / PERIODIC）各自都跑 RefreshWorker，
+     * 可能同时进入 `runOnce` → 重复出网 / 状态交叉写。这里把整个出网事务串行化；
+     * `request()` 不加锁（它只入队，必须保持快速拒绝）。
+     */
+    private val runMutex = Mutex()
+
+    /**
      * 触发源入口：只做初判 + 入队（快速拒绝），权威判定在 [runOnce]。
      * 返回值让调用方区分「已入队」与「被跳过及原因」（见 [RequestOutcome]）。
      */
@@ -68,7 +77,10 @@ class RefreshCoordinator(
     }
 
     /** 唯一出网点：Worker / 手动路径都走这里；入参 trigger 来自 Worker inputData。 */
-    suspend fun runOnce(trigger: Trigger): RunReport {
+    suspend fun runOnce(trigger: Trigger): RunReport = runMutex.withLock { runOnceLocked(trigger) }
+
+    /** [runOnce] 的临界区本体：写序与返回语义完全不变，只是被 [runMutex] 串行化。 */
+    private suspend fun runOnceLocked(trigger: Trigger): RunReport {
         val now = clock.now()
         val credential = credentials.read()
         val state = scheduleStore.load()
@@ -107,7 +119,8 @@ class RefreshCoordinator(
             ?: return handleFailure(now, "响应结构不完整（缺 responseData.data）")
 
         // 写序 ②：先 lastSuccessAt（调度真源），后 FlowSummary.fetchedAt（UI 镜像）；禁止反向
-        scheduleStore.update { onSuccess(now, it) }
+        // update 返回的新状态就是权威值，不再额外 load()（少一次 I/O，也避免读到别人刚写的中间态）
+        val updated = scheduleStore.update { onSuccess(now, it) }
         writeSummary(summary)
 
         // 快照按 first-of-day / 跨月 / 套餐变更规则落盘；缺必需数据不写（§3.6）
@@ -115,7 +128,7 @@ class RefreshCoordinator(
 
         notifier.update(
             summary = summary,
-            enabled = scheduleStore.load().notificationsEnabled,
+            enabled = updated.notificationsEnabled,
             now = clock.now(),
         )
         updateWidgets()   // 组件刷新唯一触发点：成功路径末尾（§6.6）
@@ -139,18 +152,19 @@ class RefreshCoordinator(
     /**
      * X201 / 服务端 X110：本次已合法出网（`lastAttemptAt` 保持 Gate 写入值，不回滚），
      * 但处理本身不再推进它；不计数、不退避、退出已有退避窗口，重导入入口只提示一次。
+     *
+     * 原子化：`needsReimport` / `nextEligibleAt` / `reimportPrompted` 在**同一个** update 里决定，
+     * 通知在事务提交后按捕获值调用一次。transform 可能被 DataStore 重试，但捕获值每次都从
+     * 最新状态重算，取值幂等（重试后若别人已置位，则不会重复提示）。
      */
     private suspend fun handleAuthInvalid() {
-        scheduleStore.update { it.copy(needsReimport = true, nextEligibleAt = null) }
-
-        val current = scheduleStore.load()
-        if (!current.reimportPrompted) {
-            if (current.notificationsEnabled) {
-                notifier.showReimportEntry()   // 通知关 / 权限被拒 → 首页横幅降级（PLAN §7.6）
-            }
-            // 去重真源：展示之后才置位，避免「展示了但没置位」重复提示
-            scheduleStore.update { it.copy(reimportPrompted = true) }
+        var showEntry = false
+        scheduleStore.update { current ->
+            showEntry = !current.reimportPrompted && current.notificationsEnabled
+            current.copy(needsReimport = true, nextEligibleAt = null, reimportPrompted = true)
         }
+        // 通知关 / 权限被拒 → 首页横幅降级（PLAN §7.6）；无论开关如何，reimportPrompted 都已置位
+        if (showEntry) notifier.showReimportEntry()
     }
 
     private suspend fun handleFailure(now: Instant, message: String): RunReport {

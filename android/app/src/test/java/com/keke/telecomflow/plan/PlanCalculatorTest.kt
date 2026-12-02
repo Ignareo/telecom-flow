@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.util.Locale
 
 /**
  * 计算层判据：S9 / S12 / N5 / N10 / N13。
@@ -261,6 +262,20 @@ class PlanCalculatorTest {
         assertTrue(line.contains("偏差 "))
         assertEquals("—", PlanCalculator.usageLine(null, null))
         assertEquals("—", PlanCalculator.usageLine(summary(null, null, null), null))
+    }
+
+    @Test
+    fun usageLine_usesDotDecimalUnderGermanLocale() {
+        val original = Locale.getDefault()
+        Locale.setDefault(Locale.GERMANY)   // 默认区域用逗号做小数点：不得渗进文案
+        try {
+            val s = summary(used = 350L, balance = 650L, over = 0L)
+            val status = PlanStatus.evaluate(s, elapsedDays = 20.0, daysInMonth = 100)
+            val line = PlanCalculator.usageLine(s, status)
+            assertEquals("已用 35% · 偏差 +15.0%", line)
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 
     @Test

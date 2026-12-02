@@ -1,6 +1,8 @@
 package com.keke.telecomflow.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.keke.telecomflow.data.model.ScheduleState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,5 +176,32 @@ class ScheduleStateStoreTest {
             assertNull(corrupted.nextEligibleAt)
             assertEquals("lastAttemptAt 不清", now, corrupted.lastAttemptAt)
         }
+    }
+
+    @Test
+    fun load_toleratesCorruptedTimestamps_asNull() = runBlocking {
+        // R2：手改 / 旧版本 / 磁盘损坏写进非 Instant 字符串 → load() 不抛，四个时间字段按缺失处理
+        newFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scopes += scope
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        dataStore.edit { prefs ->
+            prefs[stringPreferencesKey("lastAttemptAt")] = "not-an-instant"
+            prefs[stringPreferencesKey("lastSuccessAt")] = ""
+            prefs[stringPreferencesKey("nextEligibleAt")] = "2026-13-45T99:99:99Z"
+            prefs[stringPreferencesKey("nextAlarmAt")] = "垃圾时间戳"
+        }
+        val store = ScheduleStateStore(dataStore = dataStore, credentialImportId = { null })
+
+        val loaded = store.load()
+
+        assertNull(loaded.lastAttemptAt)
+        assertNull(loaded.lastSuccessAt)
+        assertNull(loaded.nextEligibleAt)
+        assertNull(loaded.nextAlarmAt)
+        // 其它字段仍按默认值可用（坏字段不拖垮整个状态机）
+        assertEquals(0, loaded.failStreak)
+        assertEquals(true, loaded.notificationsEnabled)
+        assertEquals(true, loaded.quietHoursEnabled)
     }
 }

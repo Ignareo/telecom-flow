@@ -36,8 +36,8 @@ object SnapshotRules {
 
     fun update(buffer: List<DailySnapshot>, incoming: DailySnapshot): SnapshotUpdate {
         val last = buffer.lastOrNull()
-        // 1) first-of-day：同一 date 只保留当天首次成功值，同日不覆盖
-        if (last != null && last.date == incoming.date) return SnapshotUpdate.Unchanged
+        // 1) 同日不可变 + 日期回拨（时钟/时区异常）都按「不顺时间轴」处理：保持缓冲原样
+        if (last != null && !incoming.date.isAfter(last.date)) return SnapshotUpdate.Unchanged
         // 2) 跨月（自然月）→ 清空缓冲
         if (last != null && YearMonth.from(last.date) != YearMonth.from(incoming.date)) {
             return SnapshotUpdate.Reset(listOf(incoming), ResetReason.CROSS_MONTH)

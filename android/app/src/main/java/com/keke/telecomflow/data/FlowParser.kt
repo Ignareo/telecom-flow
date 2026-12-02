@@ -13,7 +13,11 @@ import java.time.Instant
  */
 object FlowParser {
 
-    private val SIZE_REGEX = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|MB|KB|B)?", RegexOption.IGNORE_CASE)
+    // 两段式：先找「数字 + 单位」（大小写不敏感、可在任意位置出现），没有再要求整串是纯数字（单位=KB）。
+    // 反例：`"1月 10GB"` 若用单位可选正则 find，会把「1」当无单位 KB 先匹配掉。
+    private val SIZE_WITH_UNIT_REGEX =
+        Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(TB|GB|MB|KB|B)", RegexOption.IGNORE_CASE)
+    private val SIZE_PLAIN_REGEX = Regex("^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*$")
     private val MINUTE_REGEX = Regex("([0-9]+)")
 
     fun parse(root: JsonObject, phone: String, fetchedAt: Instant): FlowSummary? {
@@ -107,20 +111,23 @@ object FlowParser {
         return MINUTE_REGEX.find(text)?.groupValues?.get(1)?.toIntOrNull()
     }
 
-    /** 文案单位换算：KB/MB/GB/TB 大小写不敏感，1 MB = 1024 KB；无后缀按 KB。 */
+    /** 文案单位换算：KB/MB/GB/TB 大小写不敏感，1 MB = 1024 KB；无单位（纯数字）按 KB。 */
     fun parseSizeKb(text: String?): Long? {
         if (text.isNullOrBlank()) return null
-        val match = SIZE_REGEX.find(text) ?: return null
-        val number = match.groupValues[1].toDoubleOrNull() ?: return null
-        val unit = match.groupValues[2].uppercase()
-        val kb = when (unit) {
-            "B" -> number / 1024.0
-            "MB" -> number * 1024.0
-            "GB" -> number * 1024.0 * 1024.0
-            "TB" -> number * 1024.0 * 1024.0 * 1024.0
-            else -> number
+        SIZE_WITH_UNIT_REGEX.find(text)?.let { match ->
+            val number = match.groupValues[1].toDoubleOrNull() ?: return null
+            val kb = when (match.groupValues[2].uppercase()) {
+                "B" -> number / 1024.0
+                "MB" -> number * 1024.0
+                "GB" -> number * 1024.0 * 1024.0
+                "TB" -> number * 1024.0 * 1024.0 * 1024.0
+                else -> number
+            }
+            return kb.toLong()
         }
-        return kb.toLong()
+        // 无单位：整串必须就是数字（`"1月 10"` 这类混合文案不再被截出「1」）
+        val plain = SIZE_PLAIN_REGEX.find(text) ?: return null
+        return plain.groupValues[1].toDoubleOrNull()?.toLong()
     }
 
     private fun JsonObject.str(key: String): String? =

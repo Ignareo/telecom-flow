@@ -3,7 +3,7 @@
 #
 # 用法：
 #   tools/probe_device.sh <alarm|notify|appwidget|netstats|state|crash> [选项]
-#   tools/probe_device.sh alarm --serial 10AG*****0021M        # 只读采集 alarm 条目
+#   tools/probe_device.sh alarm --serial *********20021M        # 只读采集 alarm 条目
 #   tools/probe_device.sh notify --package com.keke.telecomflow --out /tmp/notify.txt
 #   tools/probe_device.sh state --out /tmp/state.json           # run-as + pb_state.py 转 JSON
 #   tools/probe_device.sh crash --dry-run                       # 只打印将执行的 adb 命令
@@ -39,7 +39,7 @@ usage() {
   crash       logcat -b crash -d 中本包 FATAL 计数
 
 示例：
-  probe_device.sh alarm --serial 10AG*****0021M
+  probe_device.sh alarm --serial *********20021M
   probe_device.sh state --out /tmp/state.json
   probe_device.sh appwidget --dry-run
 USAGE

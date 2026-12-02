@@ -45,6 +45,10 @@ MISSING_PATH = os.path.join(FIXTURES_DIR, "qryImportantData.missing.json")
 # LEGACY_PHONE_RE：与验收用的 grep 同一口径（无边界），用于最后一道「抓不到就算失败」的兜底
 PHONE_RE = re.compile(r"(?<![0-9])1[3-9][0-9]{9}(?![0-9])")
 LEGACY_PHONE_RE = re.compile(r"1[3-9][0-9]{9}")
+# 半掩码号码（前 3 后 4 可见）：与真号同口径替换，避免「部分掩码」被当成已脱敏放过
+HALF_MASK_PHONE_RE = re.compile(r"(?<![0-9])1[3-9][0-9]\*{4}[0-9]{4}(?![0-9])")
+# 运营商中文播报尾号（如「尊敬的尾号…用户」）：保留句式，只把尾号换占位符
+TAIL_SPOKEN_RE = re.compile(r"尾号[零一二三四五六七八九十]{2,6}用户")
 HEX_LIKE_RE = re.compile(r"^[0-9a-fA-F]{24,}$")
 B64_LIKE_RE = re.compile(r"^[A-Za-z0-9+/]{32,}={0,2}$")
 
@@ -213,6 +217,16 @@ def sanitize(node, counters):
             matched = len(PHONE_RE.findall(node))
             counters["<PHONE>"] = counters.get("<PHONE>", 0) + matched
             node = PHONE_RE.sub("<PHONE>", node)
+        if HALF_MASK_PHONE_RE.search(node):
+            # 半掩码仍泄露前 3 后 4 位，按真实号码整段替换
+            matched = len(HALF_MASK_PHONE_RE.findall(node))
+            counters["<PHONE>"] = counters.get("<PHONE>", 0) + matched
+            node = HALF_MASK_PHONE_RE.sub("<PHONE>", node)
+        if TAIL_SPOKEN_RE.search(node):
+            # 中文尾号播报整体占位，保留可读句式
+            matched = len(TAIL_SPOKEN_RE.findall(node))
+            counters["<TAIL>"] = counters.get("<TAIL>", 0) + matched
+            node = TAIL_SPOKEN_RE.sub("尾号<TAIL>用户", node)
         # 兜底：与验收 grep 同口径再扫一遍，把长数字串里的「号码形态子串」也打掉，
         # 保证 fixtures 手机号正则命中数恒为 0（<NUM> 保留原串位置信息）
         while LEGACY_PHONE_RE.search(node):
@@ -235,7 +249,7 @@ def find_phone_leaks(node, path="", leaks=None):
     elif isinstance(node, list):
         for index, item in enumerate(node):
             find_phone_leaks(item, path + "[%d]" % index, leaks)
-    elif isinstance(node, str) and LEGACY_PHONE_RE.search(node):
+    elif isinstance(node, str) and (LEGACY_PHONE_RE.search(node) or HALF_MASK_PHONE_RE.search(node)):
         leaks.append(path + " = " + node)
     return leaks
 
@@ -288,7 +302,7 @@ def with_fixture_meta(payload, source, extra):
     meta = {
         "source": source,
         "sanitized": True,
-        "placeholders": "<PHONE> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
+        "placeholders": "<PHONE> / <TAIL> / <TOKEN> / <NAME> / <ACCOUNT> / <ID> / <DEVICE_ID>",
         "note": "占位符不是真实数据；真实响应只能由 tools/fetch_sample.py 生成后入库。",
     }
     meta.update(extra)

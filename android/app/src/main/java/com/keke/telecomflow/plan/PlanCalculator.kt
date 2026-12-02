@@ -6,6 +6,7 @@ import com.keke.telecomflow.ui.flowText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -141,8 +142,9 @@ object PlanCalculator {
         if (summary == null || status == null) return "—"
         val total = summary.commonTotalKb
         if (total == null || total == 0L) return "—"
-        val pct = status.usagePct?.let { "%.0f%%".format(it * 100) } ?: "—"
-        val deviation = status.deviation?.let { "%+.1f%%".format(it * 100) } ?: "—"
+        // Locale.ROOT：非英语区域（如德语）也必须是点号小数，避免 "9,0%"
+        val pct = status.usagePct?.let { "%.0f%%".format(Locale.ROOT, it * 100) } ?: "—"
+        val deviation = status.deviation?.let { "%+.1f%%".format(Locale.ROOT, it * 100) } ?: "—"
         return "已用 $pct · 偏差 $deviation"
     }
 

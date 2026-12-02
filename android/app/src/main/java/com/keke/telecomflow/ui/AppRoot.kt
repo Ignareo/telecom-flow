@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -104,7 +105,8 @@ fun AppRoot(
                     },
                     onExactToggle = { enabled ->
                         scope.launch { graph.setExactAlarm(enabled) }
-                        if (enabled) onRequestExactAlarm()
+                        // 只在「开启开关且当前未授权」时跳系统授权页；已授权不再打断，关闭开关不跳
+                        if (enabled && !exactAvailable) onRequestExactAlarm()
                     },
                     onRequestExactAlarm = onRequestExactAlarm,
                     onRequestBatteryWhitelist = onRequestBatteryWhitelist,
@@ -116,8 +118,9 @@ fun AppRoot(
     }
 
     // 通知权限只在 Activity 可见时申请，且只在「首次刷新成功后」申请一次（PLAN §7.6）；
-    // 拒绝后不再自动弹窗，改由设置页给降级说明与系统设置入口
-    var permissionAsked by remember { mutableStateOf(false) }
+    // 拒绝后不再自动弹窗，改由设置页给降级说明与系统设置入口。
+    // rememberSaveable：配置变更（旋转/字体缩放）不重复拉权限。
+    var permissionAsked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(summary) {
         if (!permissionAsked && !notificationGranted && summary != null) {
             permissionAsked = true

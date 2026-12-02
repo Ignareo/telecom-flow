@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.serial.AppJson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -78,7 +79,14 @@ class AuthStore(
     }
 
     private suspend fun handleCorruption() {
-        runCatching { dataStore.edit { it.remove(KEY_CIPHER) } }
+        try {
+            dataStore.edit { it.remove(KEY_CIPHER) }
+        } catch (e: CancellationException) {
+            throw e   // 协程取消必须上抛（与 ReceiverJobs/AlarmScheduler 同一写法）
+        } catch (e: Exception) {
+            Log.w(TAG, "清理损坏凭据失败（继续标记重导入）", e)
+        }
+        // 清理失败也要标记：坏数据留在盘上不能变成「每次启动都崩」
         onCorrupted()   // 调用方写 needsReimport=true / reimportPrompted=false / failStreak=0 / nextEligibleAt=null
     }
 

@@ -13,6 +13,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ExactAlarmPermissionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // exported=true：只接受系统这一个 action，其它来源的广播一律忽略（Lint UnsafeProtectedBroadcastReceiver）
+        if (intent.action != ACTION_EXACT_ALARM_CHANGED) return
         runInGraph(context) { graph ->
             val exact = runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false)
             withTimeoutOrNull(Consts.RESCHEDULE_BUDGET_MS) {

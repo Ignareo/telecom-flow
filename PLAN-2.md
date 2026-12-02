@@ -67,7 +67,7 @@ body: { headerInfos: { code: "userFluxPackage", clientType, timestamp, shopId, s
 `tools/fixtures/userFluxPackage.sample.json`（真实响应脱敏，`_fixture.source=real-query-sanitized`）：
 
 - `responseData.data` 结构与线上一致，可直接当单测输入。
-- 唯一被替换的是号码（`<PHONE>` 或 `181****6236`），`productOFFName`、`rightCommon`、`outOfServiceTime` 均为真实值，**断言要用这些真实字符串**。
+- 唯一被替换的是号码（`<PHONE>`），`productOFFName`、`rightCommon`、`outOfServiceTime` 均为真实值，**断言要用这些真实字符串**。
 
 ## 3. 模型与存储
 

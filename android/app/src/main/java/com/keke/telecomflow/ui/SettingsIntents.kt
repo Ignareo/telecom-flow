@@ -1,8 +1,8 @@
 package com.keke.telecomflow.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 
 /**
  * 设置页跳转的系统 Intent 唯一构造点（纯构造、不启动）。
@@ -14,10 +14,10 @@ import android.provider.Settings
 object SettingsIntents {
 
     fun exactAlarmRequest(packageName: String): Intent =
-        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))
+        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:$packageName".toUri())
 
     fun appDetails(packageName: String): Intent =
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
 
     /**
      * 本应用的通知设置页（PLAN §7.6：「去系统设置开启通知」的落点）。
