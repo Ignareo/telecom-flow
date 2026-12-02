@@ -17,8 +17,8 @@
 - `flowInfo.specialAmount` 为 **null**（该号无专用流量）——N10「缺节点」的真实来源。
 - `flowInfo.commonFlow.total` 是 **空串 `""`**（不是 0）；`totalAmount.total = "88634432"`、`balance = "81056856"`、`used = "7577570"`。
 - **所有 `used` / `balance` / `total` / `over` 数值都是 JSON 字符串**（如 `"81056859"`），不是数字。
-  App 侧 `FlowParser.long()` 要求 `isString == false`，按现实现会全部落 null；需要按字符串 `toLongOrNull`
-  或放宽 `str()`/`long()` 判定（属 M1 解析层待办，不在 tools/ 写域）。
+  M1 已修复：`FlowParser.long()` / `int()` 直接取 `JsonPrimitive.content` 再 `toLongOrNull()` / `toIntOrNull()`，
+  同时接受数字字符串与数字字面量；空串 / 非数字 / null 一律落 null（N10：禁止 0 兜底）。
 - `balanceInfo.indexBalanceDataInfo.balance = "0.00"`，`arrear = "5175.10"`，`thresholdTypes` 首条为「您已欠费，为了避免停机尽快充值」——业务状态，不是接口异常。
 - 脱敏替换计数：`{"<NUM>": 15}`，15 处全部来自 CDN 图片名里的长数字串（如 `https://w.189.cn/bigdata/2023/1/10/11<NUM>39535.png`），不是手机号；本响应不含任何真实号码。
 

@@ -49,7 +49,7 @@ OriginOS 7 无法向运营商主动查询套餐用量。系统「流量管理」
 **关于「短信」**：`qryImportantData` 已知字段只有 `flowInfo` / `voiceInfo` / `balanceInfo`，社区实现均未解析短信条数，可能已从接口移除。M0 抓一次完整原始 JSON 确认 `smsInfo` / `msgInfo` / `messageInfo`；不存在则 UI 显示「—」并标注「运营商未提供」，不编造（V2）。
 
 ## 4. 实测技术结论
-本章 4.1–4.3 是**已在电脑端做过**的协议实测；4.4 是**待执行**的真机基线记录，二者不混写。
+本章 4.1–4.3 是**已在电脑端做过**的协议实测；4.4 是**真机实测**的基线记录，二者不混写。
 
 ### 4.1 TLS 可用，但必须带 SNI
 ```
@@ -77,18 +77,29 @@ openssl s_client -connect appfuwu.189.cn:9021 -servername appfuwu.189.cn
 ### 4.3 查询不需要 RSA，也不需要 Cookie
 `ChinaTelecomMonitor` 每次启动都用本地缓存的 `login_info` 构造全新 session 发起查询，此时无任何 Cookie 残留仍成功 → 查询仅依赖 `token` 一个凭据，这是「App 端不需要 RSA」的依据。
 
-### 4.4 真机基线记录（M0 开工前执行，尚未实测）
-首版只保证一台自用设备：Android 17 / vivo OriginOS 7。开工前在目标机执行并留存输出，作为「目标设备」的事实依据；记录与预期不符时先报偏差，不改判据：
+### 4.4 真机基线记录（M0 已实测）
+首版只保证一台自用设备（Android 17）。M0 已在目标机执行并留存输出，原样落盘 `tools/fixtures/device-baseline.txt`，作为「目标设备」的事实依据；记录与预期不符时先报偏差，不改判据（本次偏差见下）。
+
+| 项 | 实测值 |
+|---|---|
+| 型号 | vivo `V2609A`（`ro.product.device` = `PD2609`） |
+| Android | 17（SDK 37） |
+| 厂商系统 | `ro.vivo.os.version` = `17.0` |
+| 屏幕 | 物理 1260×2750，密度 560 |
+| 构建 | `ro.build.type=user`、`ro.debuggable=0`、`arm64-v8a` |
+| 序列号 | 只留后 6 位脱敏：`*********20021M` |
+
+**偏差记录（只报偏差，不改判据）**：开工前预期 `ro.vivo.os.version` 为 OriginOS 7.x，实测为 `17.0`——该机厂商系统版本号与 Android 大版本同步，功能判据（Android 17 / SDK 37、`minSdk 36`、小组件与边缘吸附布局）不变。
+
+复跑命令（输出已原样归档，见 `tools/fixtures/device-baseline.txt`）：
 
 ```bash
-adb shell getprop ro.build.version.release    # 预期 17
-adb shell getprop ro.build.version.sdk        # 预期 37
-adb shell getprop ro.vivo.os.version          # 预期 OriginOS 7.x（或厂商实际线格式）
-adb shell getprop ro.product.model            # 目标机型号
-adb shell wm size; adb shell wm density       # 小组件/边缘吸附布局参考
+adb shell getprop ro.build.version.release    # 17
+adb shell getprop ro.build.version.sdk        # 37
+adb shell getprop ro.vivo.os.version          # 17.0（预期 7.x → 偏差，见上）
+adb shell getprop ro.product.model            # V2609A
+adb shell wm size; adb shell wm density       # 1260x2750 / 560
 ```
-
-上述命令**尚未在本项目执行**，文档中不出现「已实测通过」的表述；真机结论只能来自 M0 之后的实际输出。
 
 ## 5. 协议规格
 ### 5.1 查询接口
@@ -585,9 +596,11 @@ data class DailySnapshot(
 
 **首页**
 
-- 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x 天 · 日均可用 y MB」；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）
+- 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x天 · 日均可用 y」（x 为整数天，y 按本节 v1.5 流量格式渲染，如 `512MB` / `1.5GB`，数值与单位不留空格）；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）
 - 次级卡片：**当前欠费（取 `arrearYuan`，官方显示 5175.1元）**、**剩余通用语音（取 `voiceGeneralBalanceMin`，官方显示 6002分钟）**、专用语音（有则单列）、余额原值、短信剩余、套餐总量（`totalAmount`：已用 / 派生总量），未知显示「—」；流量包明细列表（通用 / 专用 / 定向，各自已用-剩余/总量，`null` 字段显示「—」）
 - 底部：上次更新时间（「xx 分钟前」，取 `fetchedAt`）+ 手动刷新按钮；顶部横幅（条件出现）：通知关闭 / 通知权限被拒 / token 失效需重导入 / 数据过期
+
+**实现口径（M4 已落地，勿重新发明）**：数据过期横幅 = `summary.fetchedAt` 非空且 `now > fetchedAt + 2×baseInterval`；「距月底 x 天」= `floor(remainDays)`（`remainDays` 见 §11.1）。
 
 **小组件交互：两个热区（不设独立详情页：首页即全量信息，第三个入口只会带来状态不同步）**
 
@@ -783,7 +796,7 @@ M0 是前置 spike，产出决定 M1 字段表；M0 未完成不得开始 M1 解
 | N13 | 超量优先级：`commonUsedKb=1000, commonBalanceKb=0, commonOverKb=500` → 等级 = 已超量（不得判「略快」）；`commonOverKb=0` 不得判「已超量」 | 单测 `StatusLevelTest` 覆盖 `over ∈ {null, 0, 正数} × total ∈ {null, 0, 正数} × 偏差三档` 矩阵，断言 `PlanStatus.level` 与 `usagePct` / `deviation` 的 null 传播 |
 
 ### 15.3 真机验收环境
-- 目标机：Android 17 / vivo OriginOS 7，§4.4 的 getprop 输出留存。
+- 目标机：vivo `V2609A` / Android 17（SDK 37），§4.4 的 getprop 输出留存于 `tools/fixtures/device-baseline.txt`；`ro.vivo.os.version` 实测 `17.0`（与「OriginOS 7.x」的预期偏差见 §4.4，不改判据）。
 - Android 16：只记录「能否安装启动」，不列入验收判据；Android 15 及更低版本不支持（`minSdk 36` 装不上）。
 - 所有真机结论以 `dumpsys` / UID 流量 / 持久化状态文件为准，logcat 仅辅助。
 

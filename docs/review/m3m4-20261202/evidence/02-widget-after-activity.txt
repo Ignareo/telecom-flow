@@ -1,1 +1,0 @@
-      topResumedActivity=ActivityRecord{229571540 u0 com.bbk.launcher2/.Launcher t2368 d0}

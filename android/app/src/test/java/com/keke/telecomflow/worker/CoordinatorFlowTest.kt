@@ -258,12 +258,72 @@ class CoordinatorFlowTest {
         val quietNow = Instant.parse("2026-02-28T16:30:00Z")
         val h = harness(now = quietNow)
 
-        h.coordinator.request(Trigger.SCHEDULED)
+        assertEquals(RequestOutcome.Skipped(Reason.QUIET_HOURS), h.coordinator.request(Trigger.SCHEDULED))
         assertTrue(h.enqueuer.onceRequests.isEmpty())
         assertEquals(0, h.store.updateCalls)   // 静默期 Skip 零写（N1 / N9）
 
-        h.coordinator.request(Trigger.MANUAL)
+        assertEquals(RequestOutcome.Accepted, h.coordinator.request(Trigger.MANUAL))
         assertEquals(listOf(Trigger.MANUAL), h.enqueuer.onceRequests)
+    }
+
+    // ---- RequestOutcome 契约（冻结，UI 依赖）：每个 reason 都是一格 ----
+
+    @Test
+    fun request_accepted_returnsAccepted_andEnqueuesOnce() = runBlocking {
+        val h = harness()
+        assertEquals(RequestOutcome.Accepted, h.coordinator.request(Trigger.SCHEDULED))
+        assertEquals(listOf(Trigger.SCHEDULED), h.enqueuer.onceRequests)
+        assertEquals("request 只入队，不得直接出网", 0, h.posts)
+        assertEquals("Accepted 也不得写调度状态（权威写点只在 runOnce）", 0, h.store.updateCalls)
+    }
+
+    @Test
+    fun request_offline_returnsSkippedOffline_zeroWrite() = runBlocking {
+        val h = harness(online = false)
+        assertEquals(RequestOutcome.Skipped(Reason.OFFLINE), h.coordinator.request(Trigger.CONNECTIVITY))
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertTrue(h.store.updates.isEmpty())
+        assertEquals(0, h.posts)
+    }
+
+    @Test
+    fun request_debounced_returnsSkippedDebounced_zeroWrite() = runBlocking {
+        val initial = ScheduleState(lastAttemptAt = baseNow.minus(Duration.ofSeconds(10)))
+        val h = harness(initial = initial)
+        assertEquals(RequestOutcome.Skipped(Reason.DEBOUNCED), h.coordinator.request(Trigger.SCHEDULED))
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertEquals(0, h.store.updateCalls)
+        assertEquals(initial.lastAttemptAt, h.store.load().lastAttemptAt)
+    }
+
+    @Test
+    fun request_needsReimport_returnsSkippedNeedsReimport_andPersistsFlag() = runBlocking {
+        val h = harness(hasCredential = false)
+        assertEquals(RequestOutcome.Skipped(Reason.NEEDS_REIMPORT), h.coordinator.request(Trigger.RESUME_UNLOCK))
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertTrue("无 token 的 Skip 唯一允许的落盘：needsReimport", h.store.load().needsReimport)
+        assertNull(h.store.load().lastAttemptAt)
+        assertEquals(0, h.posts)
+    }
+
+    @Test
+    fun request_backoff_returnsSkippedBackoff_zeroWrite() = runBlocking {
+        val initial = ScheduleState(nextEligibleAt = baseNow.plus(Duration.ofMinutes(30)))
+        val h = harness(initial = initial)
+        assertEquals(RequestOutcome.Skipped(Reason.BACKOFF), h.coordinator.request(Trigger.SCHEDULED))
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertEquals(0, h.store.updateCalls)
+        assertEquals(initial.nextEligibleAt, h.store.load().nextEligibleAt)
+    }
+
+    @Test
+    fun request_tooSoon_returnsSkippedTooSoon_zeroWrite() = runBlocking {
+        val initial = ScheduleState(lastSuccessAt = baseNow.minus(Duration.ofMinutes(2)))
+        val h = harness(initial = initial)
+        assertEquals(RequestOutcome.Skipped(Reason.TOO_SOON), h.coordinator.request(Trigger.SCHEDULED))
+        assertTrue(h.enqueuer.onceRequests.isEmpty())
+        assertEquals(0, h.store.updateCalls)
+        assertEquals(initial.lastSuccessAt, h.store.load().lastSuccessAt)
     }
 
     @Test

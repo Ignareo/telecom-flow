@@ -42,9 +42,11 @@ import java.time.Instant
 class FlowWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val graph = (context.applicationContext as TelecomFlowApp).graph
+        // 进程装配未完成 / 非本应用上下文时静默不渲染，不做硬强转（L7）
+        val graph = (context.applicationContext as? TelecomFlowApp)?.graph ?: return
         val summary = runCatching { graph.flowStore.read() }.getOrNull()
-        provideContent { FlowWidgetContent(summary) }
+        // 「上次更新」用可注入时钟，与通知/UI 同源（不在组件里另起 Instant.now()）
+        provideContent { FlowWidgetContent(summary, graph.clock.now()) }
     }
 }
 
@@ -55,7 +57,7 @@ class FlowWidget : GlanceAppWidget() {
  * - 右侧 Image  → `actionRunCallback<WidgetRefreshCallback>()`（静默 MANUAL，不启动 Activity）
  */
 @Composable
-private fun FlowWidgetContent(summary: FlowSummary?) {
+private fun FlowWidgetContent(summary: FlowSummary?, now: Instant) {
     Row(
         modifier = GlanceModifier.fillMaxSize()
             .background(ColorProvider(Color(0xFF101418)))
@@ -78,7 +80,8 @@ private fun FlowWidgetContent(summary: FlowSummary?) {
                 ),
             )
             Text(
-                text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
+                // summary 为 null 时 `agoText` 自身返回「尚无数据」，不在这里再兜一层（不可达分支）
+                text = summary?.fetchedAt.agoText(now),
                 style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
             )
         }

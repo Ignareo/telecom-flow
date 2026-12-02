@@ -1,9 +1,0 @@
-=== placeholder grep (repo, tracked files) ===
-[AGP_VERSION] hits=0
-[KOTLIN_VERSION] hits=0
-[SERIALIZATION_VERSION] hits=0
-[COMPOSE_BOM_VERSION] hits=0
-[ANDROIDX_VERSION] hits=0
-[GLANCE_VERSION] hits=0
-[WORKMANAGER_VERSION] hits=0
-[DATASTORE_VERSION] hits=0

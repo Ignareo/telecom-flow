@@ -51,16 +51,20 @@ class RefreshCoordinator(
     private val clock: AppClock,
 ) {
 
-    /** 触发源入口：只做初判 + 入队（快速拒绝），权威判定在 [runOnce]。 */
-    suspend fun request(trigger: Trigger) {
+    /**
+     * 触发源入口：只做初判 + 入队（快速拒绝），权威判定在 [runOnce]。
+     * 返回值让调用方区分「已入队」与「被跳过及原因」（见 [RequestOutcome]）。
+     */
+    suspend fun request(trigger: Trigger): RequestOutcome {
         val state = scheduleStore.load()
         val credential = credentials.read()
         val verdict = shouldRun(clock.now(), state, trigger, online(), credential != null)
         if (verdict is Verdict.Skip) {
             markReimportIfNeeded(verdict.reason, state)
-            return
+            return RequestOutcome.Skipped(verdict.reason)
         }
         enqueuer.enqueueOnce(trigger)
+        return RequestOutcome.Accepted
     }
 
     /** 唯一出网点：Worker / 手动路径都走这里；入参 trigger 来自 Worker inputData。 */

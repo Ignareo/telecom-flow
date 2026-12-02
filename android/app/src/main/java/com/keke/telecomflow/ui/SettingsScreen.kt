@@ -41,6 +41,7 @@ fun SettingsScreen(
     onExactToggle: (Boolean) -> Unit,
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
+    onRequestNotificationSettings: () -> Unit,
     onReimport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -86,7 +87,7 @@ fun SettingsScreen(
                 "通知权限被拒：按「关」降级为「仅组件 + App 内」，定时刷新不受影响。",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Button(onClick = onRequestBatteryWhitelist, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onRequestNotificationSettings, modifier = Modifier.fillMaxWidth()) {
                 Text("去系统设置开启通知")
             }
         }

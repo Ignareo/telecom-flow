@@ -22,11 +22,14 @@ tools/.env
 token_v2.json
 .env
 
-# 运行时缓存
-cache/
-last_raw.json
+# 运行时缓存（只锚定仓库根，避免误伤 android 源码包 .../telecomflow/cache/）
+/cache/
+/last_raw.json
 
-# 走查截图（真机含桌面/其他 App 浮窗，不入库；证据放 /tmp 或 docs/review 之外的本地目录）
+# 本地复核报告（过程性内容、可能含设备序列号等敏感信息，不入库；PLAN §16.1）
+/evidence/
+
+# 走查截图（真机含桌面/其他 App 浮窗，不入库；原始证据放 /tmp 或 /evidence/，均不入库）
 docs/shots/
 
 # 设备日志

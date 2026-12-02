@@ -2,10 +2,12 @@ package com.keke.telecomflow.plan
 
 import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.ui.flowText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.max
+import kotlin.math.roundToLong
 
 enum class PlanLevel { OVER, NOT_APPLICABLE, AMPLE, SLIGHTLY_FAST, FAST }
 
@@ -144,9 +146,10 @@ object PlanCalculator {
         return "已用 $pct · 偏差 $deviation"
     }
 
+    /** 显示口径唯一实现见 `ui/Format.kt#flowText`（PLAN §9 v1.5：GB/MB 自适应、无空格）。 */
     fun allowanceLine(dailyAllowanceKb: Double?): String {
-        if (dailyAllowanceKb == null) return "日均可用 —"
-        return "日均可用 %.1f MB".format(dailyAllowanceKb / 1024.0)
+        val kb = dailyAllowanceKb ?: return "日均可用 —"
+        return "日均可用 " + kb.roundToLong().flowText()
     }
 
     fun forecastText(forecast: ForecastState?): String = when (forecast) {
@@ -156,7 +159,7 @@ object PlanCalculator {
         ForecastState.MonthAlmostOver -> "本月剩余不足半天"
         is ForecastState.Value -> forecast.exhaustDate?.let { date ->
             "按当前速度，预计 ${date.monthValue} 月 ${date.dayOfMonth} 日左右用尽"
-        } ?: "按当前速度，月底剩余约 %.2f GB".format(forecast.projectedBalanceKb / 1024.0 / 1024.0)
+        } ?: "按当前速度，月底剩余约 " + forecast.projectedBalanceKb.roundToLong().flowText()
     }
 
     /** 趋势提示文案（§3.6）：只用 `TrendView.level`，不在这里重算用量。 */

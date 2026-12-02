@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationPermission = ::requestNotificationPermission,
                     onRequestExactAlarm = ::requestExactAlarm,
                     onRequestBatteryWhitelist = ::requestBatteryWhitelist,
+                    onRequestNotificationSettings = ::requestNotificationSettings,
                 )
             }
         }
@@ -79,6 +80,16 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "电池优化页不可用，跳系统设置", e)
             startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    /** 通知设置：只跳本应用通知设置页，失败回落应用详情页（PLAN §7.6）。 */
+    fun requestNotificationSettings() {
+        try {
+            startActivity(SettingsIntents.notificationSettings(packageName))
+        } catch (e: Exception) {
+            Log.w(TAG, "通知设置页不可用，跳应用详情页", e)
+            startActivity(SettingsIntents.appDetails(packageName))
         }
     }
 

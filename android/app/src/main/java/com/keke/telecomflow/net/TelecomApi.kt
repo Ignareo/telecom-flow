@@ -1,5 +1,6 @@
 package com.keke.telecomflow.net
 
+import com.keke.telecomflow.cache.RawCache
 import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.serial.AppJson
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,6 +22,8 @@ interface TelecomApi {
 class OkHttpTelecomApi(
     private val client: OkHttpClient = defaultClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** debug 原始响应旁路（PLAN §16.1/N6）：只落盘取证，不参与 classify。 */
+    private val rawCache: RawCache? = null,
 ) : TelecomApi {
 
     override suspend fun query(credential: AuthCredential, now: Instant): ApiOutcome = withContext(io) {
@@ -36,7 +39,10 @@ class OkHttpTelecomApi(
             .build()
         try {
             client.newCall(request).execute().use { response ->
-                ApiClassifier.classify(response.code, response.body?.string().orEmpty())
+                val body = response.body?.string().orEmpty()
+                // 先落原始响应（debug 才生效），再交给分类器：缓存失败不影响本次结果
+                rawCache?.save(body)
+                ApiClassifier.classify(response.code, body)
             }
         } catch (e: IOException) {
             ApiOutcome.HttpError(0, "网络异常：${e.javaClass.simpleName}")

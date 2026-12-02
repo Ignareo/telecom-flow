@@ -3,6 +3,7 @@ package com.keke.telecomflow
 import android.content.Context
 import android.util.Log
 import com.keke.telecomflow.alarm.AlarmScheduler
+import com.keke.telecomflow.cache.RawCache
 import com.keke.telecomflow.core.AppClock
 import com.keke.telecomflow.core.NetworkState
 import com.keke.telecomflow.core.SystemAppClock
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 import java.time.Duration
 
 /**
@@ -34,7 +36,8 @@ import java.time.Duration
  *
  * M2 起出网只有一个入口：[refreshCoordinator]（`request` 初判入队 / `runOnce` 权威出网）。
  * receiver、Worker、UI 手动刷新都只碰它，禁止再出现「receiver 直连 api」的路径（F1）。
- * 计算层（SnapshotStore / 日均与预测）与小组件（WidgetUpdater）属 M3/M4，落地后在这里补装配。
+ * 计算层（[snapshotStore] / 日均与预测）与小组件（[widgetUpdater]）自 M3/M4 起已在这里装配；
+ * debug 原始响应旁路见 [rawCache]（release/releaseLike 由 BuildConfig 关闭）。
  */
 class AppGraph(context: Context) {
 
@@ -48,7 +51,10 @@ class AppGraph(context: Context) {
     val snapshotStore: SnapshotStore = SnapshotStore(appContext.dailyDataStore)
     /** 小组件刷新出口（M3）：只读 FlowSummary 缓存。 */
     val widgetUpdater: WidgetUpdater = WidgetUpdater(appContext)
-    val api: TelecomApi = OkHttpTelecomApi()
+
+    /** debug 原始响应旁路（PLAN §8 / §16.1 / §16.3 / N6）：release/releaseLike 关闭，不参与渲染。 */
+    val rawCache: RawCache = RawCache(File(appContext.cacheDir, "last_raw.json"), BuildConfig.RAW_CACHE_ENABLED)
+    val api: TelecomApi = OkHttpTelecomApi(rawCache = rawCache)
     val notifier: RefreshNotifier = OngoingNotifier(appContext)
     val workEnqueuer: WorkEnqueuer = WorkEnqueuer(appContext)
 

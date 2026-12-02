@@ -53,7 +53,7 @@
 | 工程缓存 | `toolchain/project-cache/telecom-flow` | 构建产物仍在工程内 `android/app/build/`，只有缓存与依赖落 toolchain |
 | Android Studio | 未安装 | 全部用命令行 + `adb`；不用 IDE 向导 |
 | Python | 3.9.6 | `tools/*.py` **禁用 3.10+ 语法**（无 `match`、无 `X \| None` 注解、无 `tomllib`） |
-| 设备 | vivo `V2609A`（`10AG960U320021M`），Android 17 / SDK 37 / 1260×2750@560 | M0 已实测落盘 `tools/fixtures/device-baseline.txt`；`env.sh` 里的 `ANDROID_SERIAL=ad0bde19` 是旧机，本工程 `adb` 命令一律显式 `-s 10AG960U320021M` |
+| 设备 | vivo `V2609A`（`*********20021M`），Android 17 / SDK 37 / 1260×2750@560 | M0 已实测落盘 `tools/fixtures/device-baseline.txt`；`env.sh` 里的 `ANDROID_SERIAL=**0bde19` 是旧机，本工程 `adb` 命令一律显式 `-s *********20021M` |
 | Git | 仓库已初始化并落 §1.7 的 `.gitignore` | 提交前按 `AGENTS.md` 三条自检 |
 
 ### 1.2 仓库与模块结构
@@ -606,8 +606,8 @@ $ANDROID_TOOLCHAIN_HOME/gw <repo>/android \
   :app:testDebugUnitTest --tests "com.keke.telecomflow.core.ShiftTest" --tests "com.keke.telecomflow.core.TimestampTest"
 
 # 5) 装机（真机 vivo V2609A / Android 17，env.sh 里的 ANDROID_SERIAL 是旧机，必须显式 -s）
-adb devices -l                                            # 期望 10AG960U320021M device
-adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb devices -l                                            # 期望 *********20021M device
+adb -s *********20021M install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 不要用工程内 `./gradlew` 直连、不要把 `~/.gradle` / `~/Library/Android/sdk` / 系统 JDK 当入口：`gw` 已把 SDK、JDK、依赖与工程缓存统一收进 `android-toolchain`。构建产物仍落在工程内 `android/app/build/`。
@@ -662,7 +662,7 @@ adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.
 | `worker/Backoff.kt` | `effectiveInterval` / `onOnlineFailure` / `onSuccess`（§5.5） | 🡒 `model` |
 | `worker/RefreshEnqueuer.kt` | 入队缝接口（`enqueueOnce` / `ensurePeriodic`），单测注入 fake | 无 |
 | `worker/WorkEnqueuer.kt` | unique work 名、`KEEP` / `APPEND_OR_REPLACE`、periodic `UPDATE` 与 15 分钟硬下限（§5.6） | 🡒 WorkManager、`RefreshEnqueuer` |
-| `worker/RefreshCoordinator.kt` | 初判 + 权威闸门 + POST + 落盘顺序 + 收尾（§5.4）；不持有尚未落地的 snapshot/raw/widget | 🡒 上述 + `net`、`notify`、`data` |
+| `worker/RefreshCoordinator.kt` | 初判 + 权威闸门 + POST + 落盘顺序 + 收尾（§5.4）；快照 / 小组件刷新由构造参数注入（不直连具体实现） | 🡒 上述 + `net`、`notify`、`data` |
 | `worker/RefreshWorker.kt` | `CoroutineWorker` 薄壳，读 input trigger 转发给 Coordinator | 🡒 `RefreshCoordinator` |
 | `alarm/AlarmScheduler.kt` | 唯一 alarm 出口、`nextAlarmCandidate`、PendingIntent（§5.2） | 🡒 `ScheduleStateStore` |
 | `alarm/AlarmReceiver.kt` | `goAsync` + `Dispatchers.IO` + `finally` 重排（§5.3） | 🡒 `RefreshCoordinator`、`AlarmScheduler` |
@@ -1572,30 +1572,52 @@ class SnapshotStore(
 ```kotlin
 package com.keke.telecomflow.cache
 
-import android.content.Context
-import com.keke.telecomflow.BuildConfig
+import android.util.Log
 import java.io.File
 
 /**
- * 原始响应落盘：debug=true 写；releaseLike=false、release=false 都不写（N6）。
- * 不参与渲染，仅排障。
+ * 原始响应缓存（PLAN §8 / §16.1 / §16.3 / N6）：只在 debug 落地，用于取证与字段对账。
+ *
+ * 边界（刻意收窄）：
+ * - 仅 `RAW_CACHE_ENABLED=true`（debug）时写；release / releaseLike 由 BuildConfig 关闭，一行不落；
+ * - 只是「最后一次响应原文」的旁路文件，**不参与渲染、不参与分类、不做任何解析**；
+ * - 先写同目录临时文件再 rename，避免进程被杀留下半截 JSON；
+ * - 任何异常只记日志，绝不影响出网链路（缓存失败一次刷新仍应成功）。
  */
-class RawCache(private val context: Context) {
+class RawCache(
+    private val file: File,
+    private val enabled: Boolean,
+) {
 
-    fun writeIfEnabled(body: String) {
-        if (!BuildConfig.RAW_CACHE_ENABLED) return
-        runCatching { File(context.cacheDir, FILE_NAME).writeText(body) }
+    /** 保存最后一次原始响应；`enabled=false` 或空响应直接返回。 */
+    fun save(raw: String) {
+        if (!enabled || raw.isEmpty()) return
+        val tmp = File(file.parentFile, file.name + TMP_SUFFIX)
+        try {
+            file.parentFile?.mkdirs()
+            tmp.writeText(raw)
+            if (tmp.renameTo(file)) return
+            // rename 失败（目标已被占用等）：删目标后重试一次，仍失败就放弃本次缓存
+            if (file.exists() && file.delete() && tmp.renameTo(file)) return
+            Log.w(TAG, "缓存落盘失败：${file.name}")
+        } catch (e: Exception) {
+            Log.w(TAG, "缓存写入异常（忽略）：${e.javaClass.simpleName}")
+        } finally {
+            // 无论成功与否都不留临时文件（成功时 rename 已移走）
+            if (tmp.exists()) tmp.delete()
+        }
     }
 
-    fun path(): File = File(context.cacheDir, FILE_NAME)
+    companion object {
+        /** 临时文件后缀：与目标同目录，rename 才是原子替换。 */
+        const val TMP_SUFFIX = ".tmp"
 
-    private companion object {
-        const val FILE_NAME = "last_raw.json"
+        private const val TAG = "RawCache"
     }
 }
 ```
 
-`releaseLike` 通过 `initWith(release)` 继承同一个 `RAW_CACHE_ENABLED=false`，只把 `debuggable` 打开——这是 N6 用 `run-as` 断言「文件不存在」的等价 release 证据。
+**接线**：`AppGraph` 构造 `RawCache(File(appContext.cacheDir, "last_raw.json"), BuildConfig.RAW_CACHE_ENABLED)` 并注入 `OkHttpTelecomApi`；后者在 `response.body?.string().orEmpty()` 读出后、`ApiClassifier.classify` 之前调用 `rawCache?.save(body)`，缓存失败不影响本次刷新。debug 写；`releaseLike` / release 由同一个 `RAW_CACHE_ENABLED=false` 关闭——`releaseLike` 只把 `debuggable` 打开，便于 N6 用 `run-as` 断言「文件不存在」，属等价 release 证据。
 
 ### 3.8 FlowStore（全文）
 
@@ -2832,12 +2854,13 @@ class RefreshWorker(
 ```
 
 > M2 实际装配与早期草案的差异（本文件为准）：`SnapshotStore` / `RawCache` / `WidgetUpdater` 属 M3/M4，
-> 尚未落地，`RefreshCoordinator` 因此**不持有**它们；UI 镜像写入与 alarm 重排用构造参数注入
-> （`writeSummary` / `rescheduleAlarm`），通知走 `RefreshNotifier` 接口——这样单测能在 JVM 上
-> 断言写序而不依赖 Android 运行时。
+> 已在 `AppGraph` 装配并注入 `RefreshCoordinator`（`recordSnapshot` / `updateWidgets` 构造参数）；
+> 原始响应旁路由 `OkHttpTelecomApi` 在响应体读出后、分类前写入（见 §3.7）。UI 镜像写入与 alarm
+> 重排仍用构造参数注入（`writeSummary` / `rescheduleAlarm`），通知走 `RefreshNotifier` 接口——
+> 这样单测能在 JVM 上断言写序而不依赖 Android 运行时。
 >
-> **尚未落地的 M2 尾巴（不要当成已实现）**：① `net/NetworkMonitor` 与 `Trigger.CONNECTIVITY`
-> 回连补刷（§4.5 / §7.9）——进程内回调未接，S14 的「进程死亡后无回调」因此暂无对照；
+> **M3/M4 已收口的装配**：① `net/NetworkMonitor` 与 `Trigger.CONNECTIVITY` 回连补刷（§4.5 / §7.9）
+> 由 `AppGraph.networkMonitor` 注入 `refreshCoordinator`；进程死亡期间无回调，由 alarm / periodic 兜底（S14）；
 > ② 小组件与计算层（M3/M4）；③ `OngoingNotifier` 的真机通知可见性只在有成功刷新后才会出现。
 
 顺序与不变量（不可调换）：
@@ -3262,21 +3285,61 @@ class MainActivity : ComponentActivity() {
 ```kotlin
 package com.keke.telecomflow.ui
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.roundToLong
 
-/** 原值：接口明确给了 0 就显示 0；缺失显示「—」。 */
-fun Long?.kbText(): String = if (this == null) "—" else "${this} KB"
+/**
+ * 显示层唯一格式化出口（PLAN §9 显示口径；UI 与小组件共用，不许各算一套）。
+ *
+ * 规格（与官方小程序同屏文案一致，数值与单位之间**不留空格**）：
+ * - 流量：≥1GB → 两位小数去尾零 `77.31GB` / `77.3GB` / `7.23GB` / `0GB`；<1GB → 整数 MB `512MB`；null → `—`
+ * - 语音：整数 `6002分钟`；null → `—`
+ * - 金额：原样去尾零 `5175.1元` / `0元`；null → `—`
+ * - 百分比：整数 `9%`；null → `—`
+ */
+private const val DASH = "—"
 
-/** 派生量：输入不齐（null）或总量为 0 时一律「—」。 */
-fun Long?.gbText(): String = if (this == null) "—" else String.format("%.2f GB", this / 1024.0 / 1024.0)
+/** 两位小数、去尾零、无单位空格；`0.00` → `0`。 */
+private fun BigDecimal.trimmed(): String =
+    setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
-fun Int?.minuteText(): String = if (this == null) "—" else "$this 分钟"
+/**
+ * 流量（KB 原值）：≥ 1024*1024 KB（=1GB）→ GB；否则 MB（四舍五入取整）。
+ * 负数属防御路径，按 0 处理。
+ */
+fun Long?.flowText(): String {
+    if (this == null) return DASH
+    val kb = if (this < 0L) 0L else this
+    val gbThreshold = 1024L * 1024L
+    // 0 按规格显示 `0GB`（不是 0MB）：运营商给 0 就是「没有剩余」
+    return if (kb == 0L || kb >= gbThreshold) {
+        val gb = BigDecimal.valueOf(kb).divide(BigDecimal.valueOf(gbThreshold)).trimmed()
+        gb + "GB"
+    } else {
+        val mb = BigDecimal.valueOf(kb).divide(BigDecimal.valueOf(1024), 0, RoundingMode.HALF_UP)
+        mb.toPlainString() + "MB"
+    }
+}
 
-fun String?.yuanText(): String = this ?: "—"
+/** 兼容旧调用名：与 `flowText()` 同一实现（GB/MB 自适应）。 */
+fun Long?.kbText(): String = flowText()
 
-fun Double?.pctText(): String = if (this == null) "—" else "${(this * 100).roundToLong()}%"
+fun Long?.gbText(): String = flowText()
+
+fun Int?.minuteText(): String = if (this == null) DASH else "${if (this < 0) 0 else this}分钟"
+
+/** 金额：接口原样字符串（元），去尾零后加「元」；null/空串 → `—`。 */
+fun String?.yuanText(): String {
+    if (this == null || this.isBlank()) return DASH
+    val parsed = toBigDecimalOrNull()
+    val body = if (parsed == null) trim() else parsed.trimmed()
+    return body + "元"
+}
+
+fun Double?.pctText(): String = if (this == null) DASH else "${(this * 100).roundToLong()}%"
 
 fun Instant?.agoText(now: Instant): String {
     val at = this ?: return "尚无数据"
@@ -3290,153 +3353,62 @@ fun Instant?.agoText(now: Instant): String {
 }
 ```
 
-**`ui/HomeScreen.kt`**
+**`ui/HomeScreen.kt`（关键结构；完整实现见源码，382 行）**
+
+最终实现**不引入 `HomeUiState`**（旧草案已废弃）：`HomeScreen` 直接消费 `AppGraph`（时钟 / 刷新协调器 / 快照流）与上游传入的 `summary` / `scheduleState` / `notificationGranted`；派生量只由 `PlanCalculator` / `PlanStatus` 计算，本层不重算偏差（P4）。
+
+关键片段（按源码顺序摘录，省略 Compose 容器与私有组件，完整实现见 `ui/HomeScreen.kt`）：
 
 ```kotlin
-package com.keke.telecomflow.ui
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.keke.telecomflow.data.model.FlowSummary
-import com.keke.telecomflow.data.model.ScheduleState
-import com.keke.telecomflow.data.model.TrendView
-import com.keke.telecomflow.plan.ForecastState
-import com.keke.telecomflow.plan.PlanCalculator
-import com.keke.telecomflow.plan.PlanLevel
-import com.keke.telecomflow.plan.PlanStatus
-import java.time.Instant
-
-data class HomeUiState(
-    val summary: FlowSummary?,
-    val status: PlanStatus?,
-    val dailyAllowanceKb: Double?,
-    val forecast: ForecastState?,
-    val trend: TrendView?,
-    val needsReimport: Boolean,
-) {
-    companion object {
-        fun of(summary: FlowSummary?, schedule: ScheduleState, trend: TrendView?, now: Instant): HomeUiState {
-            if (summary == null) {
-                return HomeUiState(null, null, null, null, trend, schedule.needsReimport)
-            }
-            val daysInMonth = PlanCalculator.daysInMonth(now)
-            val elapsed = PlanCalculator.elapsedDays(now)
-            return HomeUiState(
-                summary = summary,
-                status = PlanStatus.evaluate(summary, elapsed, daysInMonth),
-                dailyAllowanceKb = PlanCalculator.dailyAllowanceKb(summary, elapsed, daysInMonth),
-                forecast = PlanCalculator.forecastState(summary, elapsed, daysInMonth, now),
-                trend = trend,
-                needsReimport = schedule.needsReimport,
-            )
-        }
-    }
-}
-
 @Composable
-fun HomeScreen(state: HomeUiState, now: Instant, onRefresh: () -> Unit) {
-    val summary = state.summary
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.needsReimport) {
-            item { Banner("token 已失效，请重新导入") }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text("剩余通用流量", style = MaterialTheme.typography.labelMedium)
-                    // 超大字号取原值 commonBalanceKb，null 显示「—」（P5）
-                    Text(
-                        text = summary?.commonBalanceKb.gbText(),
-                        fontSize = 48.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    // 派生量：commonTotalKb 为 null 或 0 时不画环、显示「—」
-                    Text(
-                        text = PlanCalculator.usageLine(summary, state.status),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = PlanCalculator.allowanceLine(state.dailyAllowanceKb),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        text = PlanCalculator.statusLabel(state.status),
-                        color = Color(PlanCalculator.statusColorArgb(state.status)),
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("余额", modifier = Modifier.weight(1f)); Text(summary?.balanceYuan.yuanText())
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("语音剩余", modifier = Modifier.weight(1f)); Text(summary?.voiceBalanceMin.minuteText())
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("短信剩余", modifier = Modifier.weight(1f)); Text(summary?.smsLeft.minuteText())
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("套餐已用 / 总量", modifier = Modifier.weight(1f))
-                        Text("${summary?.totalAmountUsedKb.gbText()} / ${summary?.totalAmountTotalKb.gbText()}")
-                    }
-                }
-            }
-        }
-        item { ForecastCard(state.forecast) }
-        items(summary?.items ?: emptyList()) { item ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(item.title, fontWeight = FontWeight.Medium)
-                    Text("${item.leftTitle} ${item.leftTitleHh ?: "—"} · ${item.rightTitle} ${item.rightTitleHh ?: "—"}")
-                }
-            }
-        }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(summary?.fetchedAt.agoText(now), style = MaterialTheme.typography.bodySmall)
-                Button(onClick = onRefresh) { Text("刷新") }
-            }
-        }
-    }
-}
+fun HomeScreen(
+    graph: AppGraph,
+    summary: FlowSummary?,
+    scheduleState: ScheduleState?,
+    notificationGranted: Boolean,
+    onGoImport: () -> Unit,
+    onRequestNotificationSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+)
 
-@Composable
-private fun Banner(text: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Text(text, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
-    }
-}
+/** 「xx 分钟前」与过期横幅的自更新周期：前台每 30 秒重读一次注入时钟。 */
+private const val NOW_TICK_MILLIS: Long = 30_000L
 
-@Composable
-private fun ForecastCard(forecast: ForecastState?) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("月底预测", fontWeight = FontWeight.Medium)
-            Text(PlanCalculator.forecastText(forecast), style = MaterialTheme.typography.bodySmall)
-        }
+// 时间一律 graph.clock.now()；LaunchedEffect 每 30 秒 tick，回前台不依赖重建
+var now by remember { mutableStateOf(graph.clock.now()) }
+LaunchedEffect(Unit) { while (true) { delay(NOW_TICK_MILLIS); now = graph.clock.now() } }
+
+// 顶部横幅（条件出现；②③互斥）
+val needsReimport = scheduleState?.needsReimport == true
+val showNotificationOff = scheduleState != null && !scheduleState.notificationsEnabled
+val showPermissionDenied =
+    scheduleState != null && scheduleState.notificationsEnabled && !notificationGranted
+val fetchedAt = summary?.fetchedAt
+val dataStale = fetchedAt != null && scheduleState != null &&
+    now.isAfter(fetchedAt.plus(scheduleState.baseInterval.multipliedBy(2L)))
+
+// ① token 失效 →「token 已失效，需要重新导入」+「去导入」
+// ② 通知关闭 →「通知已关闭：定时刷新继续」+「去系统设置」
+// ③ 权限被拒 →「通知权限被拒：按「关」降级为「仅组件 + App 内」」+「去系统设置」
+// ④ 数据过期 →「数据可能已过期（xx 分钟前）」，只报信息、无按钮
+
+// 手动刷新只入队，按 RequestOutcome 给真实反馈（M5），不再无条件提示「已提交」
+message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
+
+private fun refreshFeedback(outcome: RequestOutcome): String = when (outcome) {
+    RequestOutcome.Accepted -> "已提交刷新（结果到达后本页自动更新）"
+    is RequestOutcome.Skipped -> when (outcome.reason) {
+        Reason.DEBOUNCED -> "刚刚已刷新过，30 秒内不重复请求"
+        Reason.OFFLINE -> "当前离线，刷新已跳过"
+        Reason.NEEDS_REIMPORT -> "token 已失效，请先重新导入"
+        else -> "刷新已跳过（${outcome.reason.name}）"
     }
 }
 ```
+
+主卡片 `MainCard`（PLAN §9 / §11.2）：剩余通用流量大字 `commonBalanceKb.gbText()`；环形进度 = `commonUsedKb / commonTotalKb`（`commonTotalKb` 为 `null` 或 `0` 时不画环、显示「进度 —」，N5/N10）；进度环颜色与状态标签同用 `statusColorArgb`（颜色只是辅助，文字标签必须同时存在）；一行 `距月底 ${remainDays.toInt()}天 · ${PlanCalculator.allowanceLine(allowance)}`。天数函数必须带时区：`PlanCalculator.daysInMonth(now, CN_ZONE)` / `elapsedDays(now, CN_ZONE)`，`remainDays(elapsed, daysInMonth)` 取 `toInt()` 即向下取整。
+
+计算层卡片 `PlanCard`：等级只用 `PlanStatus.evaluate` 返回值，文案 / 颜色来自 `PlanCalculator`；**不再重复展示日均可用**（主卡片已展示），只保留 `usageLine` / `forecastText` / `trendText`；趋势取自 `graph.snapshotStore.snapshots` 经 `SnapshotRules.trendWarning(snapshots, allowance)`。
 
 0/null 渲染矩阵（首页与小组件共用同一套函数，不许各算一套）：
 
@@ -3446,7 +3418,7 @@ private fun ForecastCard(forecast: ForecastState?) {
 | 接口明确给 `0` | `0`（数字零） | `commonTotalKb == 0` → 进度 / usagePct / 偏差全部「—」；预测区「按量计费/不限量，无预测」 |
 | 正常值 | 原值 | 按 §7 计算 |
 | `commonOverKb > 0` | 原值 | 状态恒为「已超量」（N13），不显示偏差 |
-| 欠费（PLAN v1.4） | `arrearYuan` 原样（如 `5175.10`） | 商家官方口径一致，显示「5175.1 元」；`null` → 「—」 |
+| 欠费（PLAN v1.4） | `arrearYuan` 原样（如 `5175.10`） | 商家官方口径一致，显示「5175.1元」；`null` → 「—」 |
 | 语音（PLAN v1.4） | `voiceGeneralBalanceMin`（通用语音，如 6002） | 主显示取通用语音；`voiceDataInfo.balance`（合计 8002）只作回退与明细 |
 
 ### 6.3 导入页（粘贴、即时校验、剪贴板全等才清）
@@ -4255,9 +4227,10 @@ object PlanCalculator {
         return "已用 $pct · 偏差 $deviation"
     }
 
+    /** 显示口径唯一实现见 `ui/Format.kt#flowText`（PLAN §9 v1.5：GB/MB 自适应、无空格）。 */
     fun allowanceLine(dailyAllowanceKb: Double?): String {
-        if (dailyAllowanceKb == null) return "日均可用 —"
-        return "日均可用 %.1f MB".format(dailyAllowanceKb / 1024.0)
+        val kb = dailyAllowanceKb ?: return "日均可用 —"
+        return "日均可用 " + kb.roundToLong().flowText()
     }
 
     /** 趋势提示文案（§3.6）：只用 `TrendView.level`，不在这里重算用量。 */
@@ -4275,7 +4248,7 @@ object PlanCalculator {
         ForecastState.MonthAlmostOver -> "本月剩余不足半天"
         is ForecastState.Value -> forecast.exhaustDate?.let { date ->
             "按当前速度，预计 ${date.monthValue} 月 ${date.dayOfMonth} 日左右用尽"
-        } ?: "按当前速度，月底剩余约 %.2f GB".format(forecast.projectedBalanceKb / 1024.0 / 1024.0)
+        } ?: "按当前速度，月底剩余约 " + forecast.projectedBalanceKb.roundToLong().flowText()
     }
 }
 ```
@@ -4440,7 +4413,7 @@ instrumentation 先装 `app-debug-androidTest.apk` 再
 | N3 | Gate 前离线：failStreak/lastAttemptAt/lastSuccessAt/nextEligibleAt 前后不变 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"` | 单测 exit 0 |
 | N4 | X201 退出退避且不计数：nextEligibleAt→null、failStreak 仍 1、重导入后清零 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt"` | 单测 exit 0 |
 | N5 | `commonTotalKb` 为 null/0 均无除法、无 NaN/Infinity、文案「—」；0 与 null 文案可区分 | M4 | 单测 | `--tests "com.keke.telecomflow.plan.PlanCalculatorTest.nullAndZero_produceDistinguishableTexts_andNoNonFinite"` | M4 已交付；同族 `totalZero_isNotApplicable_noDivision`、`totalNull_isNotApplicable_andDerivedAreDash` |
-| N6 | 原始 JSON 不写 DataStore；releaseLike 下 cache/last_raw.json 不存在 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | RawCache/releaseLike 取证未落地 |
+| N6 | 原始 JSON 不写 DataStore；releaseLike 下 cache/last_raw.json 不存在 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | RawCache 已实现并接线（debug 写 / release、releaseLike 不写）；releaseLike 变体的真机 instrumentation 取证待补（`androidTest` 尚无 `device.RawCacheTest`） |
 | N7 | allowBackup=false；坏密文不崩，清凭据 + 进导入页 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） |  |
 | N8 | 无效导入不覆盖旧凭据、不生成 importId、不写任何文件 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | 单测层已有 PayloadParserTest；sha256 面待 instrumentation |
 | N9 | 六类 Skip 都不更新 lastAttemptAt（各自 0 次 update、0 次出网、四字段不变）；nextAlarmAt 有效且 ≥ now+30 s | M2 | 单测（6 条命令） | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"`（另 5 条同型：`skip_debounced_…` / `skip_needsReimport_…` / `skip_quietHours_…` / `skip_backoff_…` / `skip_tooSoon_…`） | 单测 exit 0 |
@@ -4485,7 +4458,7 @@ cd android
   -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.KeystoreRecoveryTest
 ```
 
-**M2 收口时 S 矩阵剩余 5 行的状态（真机证据取 `10AG960U320021M`，2026-12-02 21:47–21:55）**
+**M2 收口时 S 矩阵剩余 5 行的状态（真机证据取 `*********20021M`，2026-12-02 21:47–21:55）**
 
 | 行 | 状态 | 断言与证据 | 若未闭合：首条补测命令 |
 |---|---|---|---|

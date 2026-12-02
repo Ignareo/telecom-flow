@@ -1,5 +1,7 @@
 package com.keke.telecomflow.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,6 +19,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.keke.telecomflow.AppGraph
 import kotlinx.coroutines.launch
 
@@ -24,8 +28,11 @@ private enum class RootTab(val label: String) { HOME("首页"), IMPORT("导入")
 
 /**
  * 三页导航：首页 / 导入页 / 设置页。
- * 读：`graph.flowSummary` 与 `graph.scheduleStore.state`（只渲染）；
+ * 读：`graph.flowSummary`、`graph.scheduleStore.state`（只渲染）与两个系统授权状态；
  * 写：一律经 `AppGraph` 的设置写点，UI 不落盘、不自己算偏差。
+ *
+ * 通知权限 / 精确闹钟属于「用户随时可能去系统设置改」的外部状态：每次 ON_RESUME 重读，
+ * 权限弹窗或系统设置返回后首页横幅与设置页说明立即同步（PLAN §7.6）。
  */
 @Composable
 fun AppRoot(
@@ -33,6 +40,7 @@ fun AppRoot(
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
+    onRequestNotificationSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var tab by remember { mutableStateOf(RootTab.HOME) }
@@ -40,11 +48,23 @@ fun AppRoot(
     val scheduleState by graph.scheduleStore.state.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val notificationGranted = remember {
-        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+    var notificationGranted by remember {
+        mutableStateOf(
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
     }
-    val exactAvailable = remember { runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false) }
+    var exactAvailable by remember {
+        mutableStateOf(runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false))
+    }
+
+    // 权限弹窗 / 系统设置返回都会触发 ON_RESUME：两个外部授权状态在这里重读，不能只 remember 一次
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notificationGranted =
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        exactAvailable = runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false)
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -66,7 +86,10 @@ fun AppRoot(
                 RootTab.HOME -> HomeScreen(
                     graph = graph,
                     summary = summary,
+                    scheduleState = scheduleState,
+                    notificationGranted = notificationGranted,
                     onGoImport = { tab = RootTab.IMPORT },
+                    onRequestNotificationSettings = onRequestNotificationSettings,
                 )
                 RootTab.IMPORT -> ImportScreen(graph = graph)
                 RootTab.SETTINGS -> SettingsScreen(
@@ -85,6 +108,7 @@ fun AppRoot(
                     },
                     onRequestExactAlarm = onRequestExactAlarm,
                     onRequestBatteryWhitelist = onRequestBatteryWhitelist,
+                    onRequestNotificationSettings = onRequestNotificationSettings,
                     onReimport = { tab = RootTab.IMPORT },
                 )
             }

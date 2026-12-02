@@ -17,6 +17,15 @@ sealed interface Verdict {
     data class Skip(val reason: Reason) : Verdict
 }
 
+/**
+ * `request` 的结果契约（冻结，UI 依赖）：UI 必须能区分「已入队」与「被跳过、为什么跳过」。
+ * 与 [RunReport] 的区别：这里只反映入口初判，权威判定仍在 `runOnce`。
+ */
+sealed interface RequestOutcome {
+    data object Accepted : RequestOutcome
+    data class Skipped(val reason: Reason) : RequestOutcome
+}
+
 /** 时钟回拨/早触发守卫：now 早于任一已记录时刻，时间类判据全部不可信。 */
 fun clockRewound(now: Instant, state: ScheduleState): Boolean {
     val attemptRewound = state.lastAttemptAt?.let { now.isBefore(it) } == true

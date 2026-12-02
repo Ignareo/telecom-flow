@@ -215,6 +215,25 @@ class PlanCalculatorTest {
         assertTrue(PlanCalculator.forecastText(state).startsWith("按当前速度，月底剩余约"))
     }
 
+    // ---- v1.5 显示口径（PLAN §9：GB/MB 自适应、无单位空格；唯一实现 ui/Format.kt#flowText） ----
+
+    @Test
+    fun allowanceLine_usesV15FlowText() {
+        assertEquals("日均可用 1GB", PlanCalculator.allowanceLine(1024.0 * 1024.0))
+        assertEquals("日均可用 512MB", PlanCalculator.allowanceLine(512.0 * 1024.0))
+        assertEquals("日均可用 —", PlanCalculator.allowanceLine(null))   // 缺失仍是「—」，不是 0MB
+    }
+
+    @Test
+    fun forecastText_surplus_usesV15FlowText() {
+        val value = ForecastState.Value(
+            projectedUsedKb = 2_097_152.0,
+            projectedBalanceKb = 1_572_864.0,
+            exhaustDate = null,
+        )
+        assertEquals("按当前速度，月底剩余约 1.5GB", PlanCalculator.forecastText(value))
+    }
+
     @Test
     fun dailyAllowance_scalesWithRemainingDays() {
         val s = summary(used = 1_000_000L, balance = 3_100_000L, over = 0L)   // 100KB/天

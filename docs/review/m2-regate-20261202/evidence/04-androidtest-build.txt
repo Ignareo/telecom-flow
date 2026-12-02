@@ -1,5 +1,0 @@
-> Task :app:assembleDebugAndroidTest
-
-BUILD SUCCESSFUL in 778ms
-54 actionable tasks: 12 executed, 20 from cache, 22 up-to-date
-ANDROIDTEST_BUILD_EXIT=0

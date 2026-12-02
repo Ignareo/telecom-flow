@@ -16,7 +16,8 @@ class WidgetRefreshCallback : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        val graph = (context.applicationContext as TelecomFlowApp).graph
+        // 进程装配未完成 / 非本应用上下文时静默不处理，不做硬强转（L7）
+        val graph = (context.applicationContext as? TelecomFlowApp)?.graph ?: return
         // 只入队 MANUAL：actionRunCallback 本身不启动 Activity（不闪屏）。
         // 刷新完成由 Worker 成功路径的 `updateWidgets()` 落盘；这里在请求后补一次渲染，
         // 让「上次更新」文案立刻反映本次触发，即使入队被 KEEP 合并也不会看起来没响应。

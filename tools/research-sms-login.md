@@ -53,7 +53,7 @@
 | 端点 | resultCode | 含义 | 脚本行为 |
 |---|---|---|---|
 | getLoginRandomCode | `0000` | 下发成功（`data.smsId`） | 落状态文件，提示输入 6 位码 |
-| getLoginRandomCode | `1016` | 需要图形验证码 | 自动取图并落 `/tmp/telecom-flow-captcha.jpg`（600），退出码 7 |
+| getLoginRandomCode | `1016` | 需要图形验证码 | 自动取图并落 `~/.cache/telecom-flow/captcha-*.jpg`（用户私有目录 0700，`mkstemp` 即 0600），退出码 7 |
 | getLoginRandomCode | `0011` | 图形验证码已失效 | 退出码 4，**不重发**，需重新取图 |
 | getLoginRandomCode | `1003` | 请求参数错误（空手机号等） | 退出码 4 |
 | getSmsIdStatus | `0000` | `data.smsIdStatue` = `0` 未送达 / `1` 已送达 | 轮询最多 5 次；未就绪仍尝试登录 |
@@ -80,7 +80,7 @@
 
 ```bash
 # 0) 手机号写到 tools/.env（TELECOM_PHONE=，TELECOM_PWD 留空即可），权限 600
-# 1) 发码；若提示需要图形验证码，会保存图片路径（默认 /tmp/telecom-flow-captcha.jpg）
+# 1) 发码；若提示需要图形验证码，会保存图片路径（默认 ~/.cache/telecom-flow/captcha-*.jpg，0600）
 python3 tools/get_token.py --sms
 #    → 输出「需要图形验证码，已保存：<路径>」，看图片，再次执行：
 python3 tools/get_token.py --sms        # 输入 4 位图形码（可含字母）
@@ -97,7 +97,7 @@ python3 tools/get_token.py --sms --dry-run  # 只打印脱敏请求体
 ```
 
 纪律：短信码 / 图形码只通过 `getpass` 交互读入，**不接受命令行参数、不写日志、不入库**；
-短信最多 3 次（状态文件计数，`/tmp/telecom-flow-sms-state.json`，600）；失败不自动重发。
+短信最多 3 次（状态文件 `~/.cache/telecom-flow/sms-state.json`，目录 0700 / 文件 0600）；失败不自动重发。
 
 ## 8. 来源（只读取证，2026-12-02）
 

@@ -61,8 +61,11 @@ SMS_CLIENT_TYPE = "#11.0.0#channel35#" + SMS_LOGIN_MODEL + "#"
 SMS_USER_AGENT = SMS_LOGIN_MODEL + "/11.0.0"
 SMS_SYSTEM_VERSION = "13"
 SMS_SCENE = "55"
-SMS_STATE_PATH = "/tmp/telecom-flow-sms-state.json"
-CAPTCHA_IMAGE_PATH = "/tmp/telecom-flow-captcha.jpg"
+# 状态与验证码图片落用户私有目录（0700），不用 /tmp 固定文件名：
+# 固定名 + 先写后 chmod 会留下权限窗口，且 /tmp 可能被符号链接抢占。
+SMS_STATE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "telecom-flow")
+SMS_STATE_PATH = os.path.join(SMS_STATE_DIR, "sms-state.json")
+CAPTCHA_PREFIX = "captcha-"
 MAX_SMS_ATTEMPTS = 3
 STATE_STAGE_CAPTCHA = "captcha_required"
 STATE_STAGE_SENT = "sms_sent"
@@ -262,14 +265,14 @@ def build_ssl_context():
     return context
 
 
-def post_json(url, body, timeout=DEFAULT_TIMEOUT_SEC):
-    """返回 (status, text)。HTTP 非 2xx 也读回响应体交给上层分类。"""
+def post_json(url, body, timeout=DEFAULT_TIMEOUT_SEC, user_agent=USER_AGENT):
+    """返回 (status, text)。HTTP 非 2xx 也读回响应体交给上层分类；UA 由调用方决定。"""
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     headers = {
         "Accept": "application/json",
         "Accept-Encoding": "gzip",
         "Content-Type": "application/json; charset=UTF-8",
-        "user-agent": USER_AGENT,
+        "user-agent": user_agent,
     }
     request = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:
@@ -495,6 +498,24 @@ def random_android_id():
     return "%016x" % random.SystemRandom().randrange(0, 1 << 64)
 
 
+def ensure_state_dir(path=None):
+    """用户私有状态目录（0700）：不存在则创建；存在但不是本用户的普通目录则抛 OSError。"""
+    if path is None:
+        path = SMS_STATE_DIR
+    if os.path.islink(path):
+        raise OSError("状态目录不能是符号链接：%s" % path)
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise OSError("无法创建状态目录 %s：%s" % (path, error))
+    if not os.path.isdir(path):
+        raise OSError("状态目录不是目录：%s" % path)
+    if os.stat(path).st_uid != os.getuid():
+        raise OSError("状态目录属主不是当前用户：%s" % path)
+    os.chmod(path, 0o700)
+    return path
+
+
 def load_sms_state():
     if not os.path.isfile(SMS_STATE_PATH):
         return {}
@@ -506,6 +527,7 @@ def load_sms_state():
 
 
 def save_sms_state(state):
+    ensure_state_dir()
     write_private_json(SMS_STATE_PATH, state)
 
 
@@ -517,8 +539,8 @@ def clear_sms_state():
 
 
 def request_json(url, body, timeout, user_agent=SMS_USER_AGENT):
-    """POST 并把响应体解析成 dict；HTTP 非 2xx 也尝试解析。"""
-    status, text = post_json(url, body, timeout)
+    """POST 并把响应体解析成 dict；HTTP 非 2xx 也尝试解析。UA 透传给 post_json。"""
+    status, text = post_json(url, body, timeout, user_agent)
     try:
         return status, json.loads(text)
     except ValueError:
@@ -544,7 +566,7 @@ def sms_result(parsed):
 
 
 def fetch_captcha(timeout):
-    """取图形验证码，落 PNG（600），返回 (key, path)。"""
+    """取图形验证码，落用户私有目录下的临时图片（mkstemp 即 0600），返回 (key, path)。"""
     body = {
         "headerInfos": header_infos("getValidationCode", now_cn().strftime("%Y%m%d%H%M%S")),
         "content": {"attach": "test", "fieldData": {}},
@@ -559,11 +581,33 @@ def fetch_captcha(timeout):
     raw = base64.b64decode(image)
     # 服务端返回的是 JPEG（即使旧代码按 .png 命名），按实际字节判断扩展名，避免后缀不符
     suffix = ".png" if raw[:4] == b"\x89PNG" else ".jpg"
-    path = CAPTCHA_IMAGE_PATH.rsplit(".", 1)[0] + suffix
-    with open(path, "wb") as handle:
-        handle.write(raw)
-    os.chmod(path, 0o600)
+    directory = ensure_state_dir()
+    handle_fd, path = tempfile.mkstemp(dir=directory, prefix=CAPTCHA_PREFIX, suffix=suffix)
+    try:
+        with os.fdopen(handle_fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
     return data.get("key") or "", path
+
+
+def fetch_captcha_safe(timeout):
+    """包装 fetch_captcha：返回 (exit_code, key, path)；网络类 EXIT_NETWORK，解析类 EXIT_BAD_RESPONSE。"""
+    try:
+        key, path = fetch_captcha(timeout)
+        return EXIT_OK, key, path
+    except ValueError as error:
+        print("图形验证码解析失败：%s" % error, file=sys.stderr)
+        return EXIT_BAD_RESPONSE, "", ""
+    except (urllib.error.URLError, ssl.SSLError, OSError) as error:
+        print("网络不可用（%s）：%s" % (CAPTCHA_URL, error), file=sys.stderr)
+        return EXIT_NETWORK, "", ""
 
 
 def prompt_chars(label, length, digits_only=False):
@@ -651,12 +695,15 @@ def run_sms(args, phone):
             return EXIT_AUTH_REJECTED
         code, patch = sms_send(phone, android_id, args.timeout, captcha, state.get("captcha_key") or "")
         if code == EXIT_CAPTCHA_REQUIRED:
-            key, path = fetch_captcha(args.timeout)
+            captcha_code, key, path = fetch_captcha_safe(args.timeout)
+            if captcha_code != EXIT_OK:
+                return captcha_code
             save_sms_state({
                 "phone_masked": mask_phone(phone),
                 "android_id": android_id,
                 "stage": STATE_STAGE_CAPTCHA,
                 "captcha_key": key,
+                "captcha_path": path,
                 "sms_attempts": attempts,
             })
             print("图形验证码仍被要求，已刷新：%s" % path, file=sys.stderr)
@@ -683,7 +730,7 @@ def run_sms(args, phone):
             print("提示：短信状态未变为已送达，仍尝试登录。", file=sys.stderr)
         body = build_sms_login_body(phone, android_id, sms_code)
         try:
-            status, text = post_json(LOGIN_URL, body, args.timeout)
+            status, text = post_json(LOGIN_URL, body, args.timeout, SMS_USER_AGENT)
         except (urllib.error.URLError, ssl.SSLError, OSError, ValueError) as error:
             print("网络不可用（%s）：%s" % (LOGIN_URL, error), file=sys.stderr)
             return EXIT_NETWORK
@@ -710,12 +757,15 @@ def run_sms(args, phone):
         return EXIT_AUTH_REJECTED
     code, patch = sms_send(phone, android_id, args.timeout)
     if code == EXIT_CAPTCHA_REQUIRED:
-        key, path = fetch_captcha(args.timeout)
+        captcha_code, key, path = fetch_captcha_safe(args.timeout)
+        if captcha_code != EXIT_OK:
+            return captcha_code
         save_sms_state({
             "phone_masked": mask_phone(phone),
             "android_id": android_id,
             "stage": STATE_STAGE_CAPTCHA,
             "captcha_key": key,
+            "captcha_path": path,
             "sms_attempts": attempts,
         })
         print("需要图形验证码，已保存：%s" % path)
@@ -817,7 +867,7 @@ def show_sms_status(phone):
         return EXIT_USAGE
     stage = state.get("stage") or "未知"
     if stage == STATE_STAGE_CAPTCHA:
-        print("阶段：等待图形验证码（图片 %s）" % CAPTCHA_IMAGE_PATH)
+        print("阶段：等待图形验证码（图片 %s）" % (state.get("captcha_path") or "（未记录，需重新发码）"))
     elif stage == STATE_STAGE_SENT:
         print("阶段：短信已下发，等待 6 位验证码")
     else:

@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.keke.telecomflow.ui.SettingsIntents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -44,10 +45,19 @@ class SettingsEntryTest {
     }
 
     @Test
+    fun notificationSettings_intentOpensThisAppNotificationPage() {
+        // H1：通知权限被拒时，「去系统设置开启通知」必须落本应用通知设置页（不是电池白名单页）
+        val pkg = context.packageName
+        val intent = SettingsIntents.notificationSettings(pkg)
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, intent.action)
+        assertEquals(pkg, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test
     fun settingsIntents_doNotRequestBatteryPermissionSilently() {
         // 白名单入口只跳系统页，绝不使用需要 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 的「静默申请」action
         val intent = SettingsIntents.batteryWhitelist()
         val silent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-        assert(intent.action != silent.action)
+        assertTrue("白名单入口不得使用静默申请 action", intent.action != silent.action)
     }
 }
