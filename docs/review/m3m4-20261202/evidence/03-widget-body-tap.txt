@@ -1,0 +1,1 @@
+    topResumedActivity=ActivityRecord{67551403 u0 com.keke.telecomflow/.MainActivity t2781 d0}
