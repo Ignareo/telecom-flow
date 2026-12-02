@@ -1,18 +1,24 @@
 # 电信流量助手（Android 原生）—— 项目计划
-> 版本 v1.5 · 2026-12-02
-> **v1.5 修订**：① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）；② 追认 v1.4 第三条：`DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。
-> **v1.4 修订**：① 语音主口径改为「通用语音」（`voiceBars` 中标题含「通用」的条目），欠费改为 `arrear` 优先（§5.3）；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据，**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。
-> 目标设备：Android 17 / vivo OriginOS 7（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
+
+> 版本 **v1.5** · 2026-12-02 · 修订明细见 §18（短表）
+> 目标设备：Android 17 / vivo OriginOS（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
 > 调度前提：全链路不使用前台服务（FGS = 0），刷新由 alarm + WorkManager 驱动（§7.2）
 > Android 16：仅尽力安装，不做兼容验收；Android 15 及更低版本不支持（`minSdk 36`，§16.2）
+> 文档分工：**本文件是契约真源**；实现细节见 `IMPLEMENTATION.md`（不定义契约）；理解文档见 `docs/`
 
 ## 1. 背景
-OriginOS 7 无法向运营商主动查询套餐用量。系统「流量管理」只有本地统计（需手动填总量，与运营商后台差数十至上百 MB），桌面也没有「剩余套餐流量」入口，日常只能进微信「中国电信」小程序逐层点击。
-社区方案（青龙脚本、Docker API、Home Assistant 集成）都能取到数据，但都依赖一台常年在线的服务器，本质只是替「登录」做 RSA 加密。电信 token 长效，登录只需一次，查询只要带 token。因此本项目做两件事：
-① 把「一次性登录」挪到电脑端完成，`get_token.py` 登录后写出 `token_v2.json` 并在终端打印同一份 JSON，用户在 App 里**手动粘贴导入**；② 手机端只做「带 token 的 POST + 本地缓存 + 桌面展示」，无自建服务器、无第三方云端服务、无统计 / 推送 / 广告 SDK（OkHttp、Compose、WorkManager 这类本地开发库不属于云端 SDK）。
 
-**首版定位是单设备自用**。因此不为多账号、多机型、低版本兼容、导入便利性做额外工程；唯一导入路径就是手动粘贴 JSON，不需要任何采集类权限。
+系统「流量管理」只有本地统计（需手动填总量，与运营商后台差数十至上百 MB），桌面没有「剩余套餐流量」入口。
+社区方案（青龙、Docker API、Home Assistant 集成）都能取到数据，但都依赖一台常年在线的服务器，
+本质只是替「登录」做 RSA 加密。电信 token 长效：登录只需一次，查询只要带 token。因此本项目只做两件事：
+
+① 把「一次性登录」挪到电脑端：`get_token.py` 登录后写出 `token_v2.json` 并在终端打印同一份 JSON，
+用户在 App 里**手动粘贴导入**；② 手机端只做「带 token 的 POST + 本地缓存 + 三处展示」，
+无自建服务器、无第三方云端服务、无统计 / 推送 / 广告 SDK（OkHttp、Compose、WorkManager 属于本地开发库）。
+
+**定位是单设备自用**：不为多账号、多机型、低版本兼容、导入便利性做额外工程；唯一导入路径是手动粘贴 JSON，
+不需要任何采集类权限。
 
 ## 2. 目标与非目标
 ### 目标
@@ -45,8 +51,9 @@ OriginOS 7 无法向运营商主动查询套餐用量。系统「流量管理」
 | R12 | 协议字段实测反推（原始 JSON 落盘 → 字段表） | P0 | M0 |
 | R13 | APK 体积门禁（≤ 6 MB，AGP R8 混淆/裁剪 + 单 ABI） | P1 | M7 |
 
-阶段列只写 M 编号，M0–M7 见 §13。
-**关于「短信」**：`qryImportantData` 已知字段只有 `flowInfo` / `voiceInfo` / `balanceInfo`，社区实现均未解析短信条数，可能已从接口移除。M0 抓一次完整原始 JSON 确认 `smsInfo` / `msgInfo` / `messageInfo`；不存在则 UI 显示「—」并标注「运营商未提供」，不编造（V2）。
+阶段列只写 M 编号，M0–M7 见 §13（状态表）。
+**关于「短信」**：接口已知只有 `flowInfo` / `voiceInfo` / `balanceInfo`，**实测确认无短信节点**（V2 已结项）：
+`smsLeft` 恒为 `null`，UI 显示「—」并标注「运营商未提供」，不编造。
 
 ## 4. 实测技术结论
 本章 4.1–4.3 是**已在电脑端做过**的协议实测；4.4 是**真机实测**的基线记录，二者不混写。
@@ -143,7 +150,8 @@ fun timestamp(): String = ZonedDateTime.now(CN_ZONE).format(DateTimeFormatter.of
 fun shift(s: String, delta: Int = 2): String =
     s.map { ((it.code + delta) and 0xFFFF).toChar() }.joinToString("")
 ```
-编码 `13800000000` → `35:22222222`（11 字符、8 个 `2`）；反向 `delta = -2` 逐字符还原（解码共享套餐号码）。两条断言落在 M0 的 `ShiftTest`。
+编码 11 位手机号 → 11 字符（8 个字符变为 `2`，形如 `35:22222222`）；反向 `delta = -2` 逐字符还原
+（解码共享套餐号码）。具体测试向量在 `android/app/src/test/java/com/keke/telecomflow/core/ShiftTest.kt`。
 
 ### 5.3 响应结构
 ```
@@ -225,7 +233,7 @@ App 端不实现登录，只消费导出的结果。
         ▼ 通过
   enqueue 一次性 Worker（unique work 链：SCHEDULED/BOOT/CONNECTIVITY = KEEP；MANUAL = APPEND_OR_REPLACE）
         ▼
-  RefreshWorker（唯一出网点）：读最新 AuthCredential + ScheduleState → 以 input trigger 过权威闸门
+  RefreshWorker（薄壳，只读 input trigger）→ RefreshCoordinator（唯一出网点）：读最新 AuthCredential + ScheduleState → 以 input trigger 过权威闸门
         │  Verdict.Run：ScheduleStateStore 原子写 lastAttemptAt=now → 直接 POST（之间不再过闸）
         │  Verdict.Skip：Result.success()，不写 lastAttemptAt
         ├──▶ ScheduleState（先写 lastSuccessAt 等调度字段）
@@ -235,7 +243,7 @@ App 端不实现登录，只消费导出的结果。
 ```
 设计原则：
 
-1. 小组件、通知、App UI **只读缓存，绝不自己发请求**；所有网络活动收敛到 `RefreshWorker` 一个出口，避免并发、风控叠加、状态不一致。触发源有多个，判定只有一处 `RefreshGate`；alarm、periodic、手动共用同一 unique work 链（§7.2），保证不双触发。
+1. 小组件、通知、App UI **只读缓存，绝不自己发请求**；所有网络活动收敛到 `RefreshCoordinator.runOnce()` 这一个出口（`RefreshWorker` 只是薄壳），避免并发、风控叠加、状态不一致。触发源有多个，判定只有一处 `RefreshGate`；alarm、periodic、手动共用同一 unique work 链（§7.2），保证不双触发。
 2. 接收器/闹钟里**不做网络**：`AlarmReceiver` 与 `BootReceiver` 只做「过闸门 → enqueue」，且无论闸门结果如何都**无条件**调用 `AlarmScheduler` 重建下一次 alarm（§7.2）；`goAsync()` 的 ~10 秒预算不够一次带重试的 HTTPS 请求（执行契约见 §7.2）。不使用前台服务，常驻通知由 `NotificationManager` 直接维护（§7.2）。
 3. 调度状态与展示数据分离：`FlowSummary.fetchedAt` 只是 UI 展示镜像，调度判定一律读 `ScheduleState`（§7.8）。
 
@@ -611,11 +619,12 @@ data class DailySnapshot(
 
 **导入页**：唯一入口是**手动粘贴 JSON** 的文本框 + 「导入」按钮；粘贴后即时校验（`v` / 必填 / `at`），失败展示具体字段与原因且不覆盖旧凭据；成功后展示号码确认 + `at` 距今时长；**仅当**当前主剪贴板文本与刚导入的 JSON 全等时调用 `clearPrimaryClip()`（`minSdk 36` 恒可用）；内容不同则不动，避免清掉用户其它内容。
 
-**其他**：常驻通知交互与开关语义统一见 §7.6。设置页：刷新间隔、夜间静默、通知开关、精确刷新（默认关）、小组件尺寸、重新导入、电池优化引导、关于。
+**其他**：常驻通知交互与开关语义统一见 §7.6。设置页（当前实现）：刷新间隔、夜间静默、通知开关、精确刷新（默认关）、电池优化引导、重新导入 token、调度状态只读区（下次 alarm / 最近出网 / 最近成功 / 失败计数 / 退避至）。
+**未实现项（以代码为准）**：「小组件尺寸」「关于」两项尚未落地；要加需同步本节与 `docs/ui-spec.md`。
 
-## 10. vivo 小组件与负一屏（M5）
+## 10. vivo 小组件与负一屏（M5，待办）
 ### 10.1 已确认
-OriginOS 的「原子组件」在系统层兼容标准 Android `AppWidget`，实现 `GlanceAppWidget` 后即出现在「长按桌面 → 组件 → 更多组件」，按 2×1 / 4×1 提供。
+OriginOS 的「原子组件」在系统层兼容标准 Android `AppWidget`：实现 `GlanceAppWidget` 后即出现在「长按桌面 → 组件 → 更多组件」，按 2×1 / 4×1 提供（桌面小组件已在 M3 交付）。
 
 ### 10.2 需调研（M5 前完成）
 | 编号 | 调研项 | 结论影响 |
@@ -626,7 +635,7 @@ OriginOS 的「原子组件」在系统层兼容标准 Android `AppWidget`，实
 | Q4 | vivo 是否开放原子组件 SDK 给第三方 | 若开放可做更贴合系统的卡片 |
 | Q5 | 应用被冻结/深度睡眠时组件刷新表现 | 决定是否引导加白名单 |
 
-若负一屏不收录第三方组件，依次退：负一屏网页卡片 → 常驻通知 + 桌面小组件双入口 → Tasker/KWGT 补位（§12.3）。M5 开工前先真机验证（V4），不预设结论。小组件刷新由 `RefreshWorker` 主动 `updateAll()`，不经过前台服务。
+若负一屏不收录第三方组件，依次退：负一屏网页卡片 → 常驻通知 + 桌面小组件双入口 → Tasker/KWGT 补位（§12.3）。M5 开工前先真机验证（V4），不预设结论。小组件刷新由 `RefreshCoordinator` 成功路径经 `widget/WidgetUpdater.updateAll()` 触发（组件自己不出网），不经过前台服务。
 
 ## 11. 日均流量与规划（M4）
 ### 11.1 口径
@@ -719,36 +728,33 @@ ratePerDay  = commonUsedKb / max(elapsedDays, 0.5)          // 防 0 与极小�
 
 依赖纪律：只允许「本地开发库」与「零云端依赖」两类——OkHttp / kotlinx.serialization / Compose / Glance / WorkManager / DataStore 属本地库，可接受；统计、推送、广告、云端配置类 SDK 一律不引入。时间 API 用 JDK `java.time`，不引入 `kotlinx-datetime`。
 
-### 12.3 轻量替代 / 降级方案
-| 方案 | 说明 | 局限 |
+### 12.3 备选 / 降级方案与已排除方案
+| 方案 | 说明 | 分辨率 |
 |---|---|---|
-| HTTP Request Shortcuts（开源） | 定时 POST + 通知栏显示，零代码 | 不能做 RSA 登录，需电脑端取 token |
-| Tasker + KWGT | Tasker 请求写全局变量，KWGT 渲染卡片 | Tasker 付费；调试成本高 |
-| Home Assistant Companion | 组件直接绑 `sensor.telecom_general_data_remaining` | 需常年在线的 HA |
-| 青龙 + 推送 | 每天推送到微信 / Bark / 钉钉 | 纯被动；仍需服务器 |
+| HTTP Request Shortcuts（开源） | 定时 POST + 通知栏显示，零代码 | 降级项：不能做 RSA 登录，仍需电脑端取 token |
+| Tasker + KWGT | Tasker 请求写全局变量，KWGT 渲染卡片 | 降级项：付费、调试成本高 |
+| Home Assistant Companion | 组件直接绑 `sensor.telecom_general_data_remaining` | 降级项：需常年在线的 HA |
+| 青龙 + 推送 | 每天推送到微信 / Bark / 钉钉 | 降级项：纯被动、仍需服务器 |
+| 中国电信官方 App 小组件 | 需装 150MB+ App 并常驻 | **排除**：与「不装电信 App」冲突 |
+| 短信 `108` → 10001 | 体验割裂，无法结构化展示 | **排除** |
+| 浏览器网页版 | 跨域（CORS）无法直连电信接口 | **排除** |
+| 电信小程序 / 公众号 | 仍需逐层点击，不满足「一眼可见」 | **排除** |
+| 常驻前台服务作为刷新链一环 | 常驻通知用 `NotificationManager` 即可；Doze 下前台服务同样不被调度。技术上还叠着 12+ 后台启动限制（除官方豁免外抛异常）、14+ 的 `specialUse` 类型声明与专用权限、`dataSync` 在 15+ 有 6 小时/日上限、`BOOT_COMPLETED` 被 OriginOS 默认拦 | **排除**：代价高于收益 |
 
-### 12.4 已被排除的方案
-| 方案 | 排除原因 |
-|---|---|
-| 中国电信官方 App 小组件 | 需装 150MB+ App 并常驻，与「不装电信 App」冲突 |
-| 短信 `108` → 10001 | 体验割裂，无法结构化展示 |
-| 浏览器网页版 | 跨域（CORS）无法直连电信接口 |
-| 电信小程序 / 公众号 | 仍需逐层点击，不满足「一眼可见」 |
-| 常驻前台服务作为刷新链一环 | 常驻通知用 `NotificationManager` 即可；Doze 下前台服务同样不被调度。技术上还叠着 12+ 后台启动限制（除官方豁免外抛异常）、14+ 的 `specialUse` 类型声明与专用权限、`dataSync` 在 15+ 有 6 小时/日上限、`BOOT_COMPLETED` 被 OriginOS 默认拦。代价高于收益 |
+## 13. 里程碑（状态表）
 
-## 13. 里程碑
-| 阶段 | 内容 | 验收标准 |
-|---|---|---|
-| M0 | 协议 spike：`get_token.py` 跑通登录并写出 `token_v2.json` + 终端打印 JSON；真实响应落 `tools/fixtures/`；字段表（含短信节点）、`flowList` 四分支与 KB/MB/GB 换算、凯撒向量、`timestamp` 时区；记录真机基线（§4.4） | 原始 JSON 与字段表进仓；`ShiftTest` / `TimestampTest` 全绿；结掉 V1 / V2；§4.4 的 getprop 输出留存 |
-| M1 | App 骨架；手动粘贴 JSON 导入（唯一路径）；`AuthCredential` 有效值解析 + `importId`；单次查询渲染 | 首页数字与小程序完全一致；粘贴导入可重复；无效 payload 不覆盖旧凭据（N8）；两个单测：①「auth 已写、schedule 未写时重启」→ 启动恢复复位且确认 importId；②「同 importId 的 X201 重启后仍阻断」→ 不会被误清；启动恢复在无 Activity 路径同样生效（N12） |
-| M2 | 调度链（`AlarmScheduler` + `AlarmReceiver` + `RefreshWorker` + `RefreshGate` + `ScheduleState`）；夜间静默；常驻通知（含开关语义）；手动刷新（`APPEND_OR_REPLACE`）；精确闹钟回落；`X201` 重导入；流量包明细 | 触发链无重复、无断链，记录间隔分布（N9）；00:00–07:00 零出网（N1）；通知关后调度照常（N2）；`X201` 只提示一次（N4）；离线零请求且状态不变（N3）；精确闹钟拒绝/撤销不破链（S13）；S17 / N11 |
-| M3 | Glance 小组件（2×1 / 4×1），主体/刷新键双热区 | 卡片与缓存同步；断网保留上次值；刷新键不打开 App |
-| M4 | 日均可用、月底预测、分级色、31 天快照与趋势提示 | 公式与手算一致；`total` 为 null 与 0 都不崩（N5 / N10）；月初 1–2 日不预测；跨月快照清空；缺必需数据不写快照；状态等级优先级（N13） |
-| M5 | vivo 小组件与负一屏适配（依赖 §10.2） | 负一屏可展示；不可行则给出替代路径结论 |
-| M6 | 稳定性：退避重试、离线回连补刷（含进程死亡语义 §7.9）、开机自恢复、解锁补刷、OriginOS 白名单引导、Release 签名 | 重启后自动恢复；飞行模式切换不拖长退避；连续运行 3 天无异常；进程被杀后回连不承诺即时但下一 alarm 恢复 |
-| M7 | 体积门禁与发布：AGP R8 混淆/裁剪 + 单 ABI + 资源裁剪；门禁脚本；签名 APK | Release APK ≤ 6 MB（§16.2）；门禁一条命令可跑；侧载安装可用 |
+| 阶段 | 状态 | 一句话结果 | 验收指针 |
+|---|---|---|---|
+| M0 | ✅ 已完成 | 登录脚本跑通、真实响应落 fixtures、字段表与凯撒/时区单测 | `ShiftTest` / `TimestampTest`；V1/V2 已结项；§4.4 基线留存 |
+| M1 | ✅ 已完成 | App 骨架 + 手动粘贴导入（唯一路径）+ `AuthCredential` 有效值 + 启动恢复 | N8 / N12；`PayloadParserTest`、`ScheduleStateStoreTest` |
+| M2 | ✅ 已完成 | 调度链（闸门 + alarm + Worker + `ScheduleState`）、静默期、常驻通知、退避、X201 重导入 | N1–N4、N9、N11、S17；`RefreshGateTest`、`CoordinatorFlowTest`、`AlarmCandidateTest` |
+| M3 | ✅ 已完成 | Glance 小组件 2×1/4×1、主体与刷新键双热区、断网保留上次值 | `ManualAppendTest`（真机）；组件只读缓存 |
+| M4 | ✅ 已完成 | 日均可用、月底预测、分级色、31 天快照与趋势提示 | N5 / N10 / N13；`PlanCalculatorTest`、`SnapshotStoreTest`、`FormatTest` |
+| M5 | ⬜ 待办 | vivo 小组件与负一屏适配（依赖 §10.2 调研） | 负一屏可展示；不可行则给出替代路径结论（V4） |
+| M6 | ⬜ 待办 | 稳定性：持续运行观察、OriginOS 白名单引导、real release 签名 | 重启后自恢复；连续运行 3 天无异常；进程被杀后下一 alarm 恢复 |
+| M7 | ⬜ 待办 | 体积门禁与发布：R8 + 单 ABI + 资源裁剪、门禁脚本、签名 APK | `assembleRelease` 产物 ≤ 6 MB（§16.2）；`tools/check_size.sh` 一条命令可跑 |
 
-M0 是前置 spike，产出决定 M1 字段表；M0 未完成不得开始 M1 解析层编码。
+阶段验收的具体断言一律以 §7.5（S1–S17）与 §15.2（N1–N13）为准，本表只做状态索引。
 
 ## 14. 风险与对策
 | 风险 | 概率 | 影响 | 对策 |
@@ -767,14 +773,14 @@ M0 是前置 spike，产出决定 M1 字段表；M0 未完成不得开始 M1 解
 
 ## 15. 验收与待验证
 ### 15.1 待验证清单（V）
-| 编号 | 事项 | 验证方式 | 时机 |
-|---|---|---|---|
-| V1 | 登录链路：是否触发短信验证 / 设备信任、服务密码是否必需、可否改用短信码登录 | 电脑端实跑 `get_token.py`；参考 `cn-carrier-monitor` | M0 |
-| V2 | 原始响应字段：是否存在短信节点（`smsInfo` / `msgInfo` / `messageInfo`）、`flowList` 四分支实样、文案单位换算是否与接口 KB 字段一致 | 原始 JSON 落盘后全字段检索 | M0 |
-| V3 | token 实际有效期 | 记录导入与失效时间，长期观察 | 长期 |
-| V4 | AppWidget 与负一屏：OriginOS 主动 `updateAll()` 的频率限制、负一屏是否收录第三方组件 | 真机测试 | M5 前 |
-| V5 | Doze / OriginOS 下 alarm 实测触发间隔、`BOOT_COMPLETED` 与白名单的实际放行 | 触发记录 + `dumpsys alarm` 对照；只记录间隔分布，不承诺准点 | M2 前 |
-| V6 | `SCHEDULE_EXACT_ALARM` 被拒 / 运行中撤销后的回落行为，以及授权变化广播是否触发重排 | 真机撤销权限后观察 `nextAlarmAt` 与 `dumpsys alarm` | M2 前 |
+| 编号 | 事项 | 验证方式 | 时机 | 状态 |
+|---|---|---|---|---|
+| V1 | 登录链路：是否触发短信验证 / 设备信任、服务密码是否必需、可否改用短信码登录 | 电脑端实跑 `get_token.py`；参考 `cn-carrier-monitor` | M0 | ✅ 已结项（服务密码与短信码两条路线均跑通） |
+| V2 | 原始响应字段：是否存在短信节点、`flowList` 四分支实样、文案单位换算是否与接口 KB 字段一致 | 原始 JSON 落盘后全字段检索 | M0 | ✅ 已结项：无短信节点；`flowList` 实测 1 条（分支①） |
+| V3 | token 实际有效期 | 记录导入与失效时间，长期观察 | 长期 | 观察中 |
+| V4 | AppWidget 与负一屏：OriginOS 主动 `updateAll()` 的频率限制、负一屏是否收录第三方组件 | 真机测试 | M5 前 | 待办 |
+| V5 | Doze / OriginOS 下 alarm 实测触发间隔、`BOOT_COMPLETED` 与白名单的实际放行 | 触发记录 + `dumpsys alarm` 对照；只记录间隔分布，不承诺准点 | M2 前 | 持续观察 |
+| V6 | `SCHEDULE_EXACT_ALARM` 被拒 / 运行中撤销后的回落行为，以及授权变化广播是否触发重排 | 真机撤销权限后观察 `nextAlarmAt` 与 `dumpsys alarm` | M2 前 | 待真机复验 |
 
 ### 15.2 负向断言（N1–N13）
 每条都是「触发条件成立且目标状态确实没变」，不允许用打印文案或退出码充当证据。状态读取统一走 `adb shell run-as <pkg> sh -c 'cat files/datastore/*.preferences_pb'`（debug 与 `releaseLike` 均可读；release 不可 `run-as`，用 `releaseLike` 等价取证）。**整文件 sha256 比对只用于 N8 的 auth**；其余断言按字段解析后比较（N3），`nextAlarmAt` 单列（N9）。
@@ -804,21 +810,41 @@ M0 是前置 spike，产出决定 M1 字段表；M0 未完成不得开始 M1 解
 ### 16.1 目录
 ```
 telecom-flow/
-├── PLAN.md
-├── AGENTS.md
-├── IMPLEMENTATION.md   # 施工文档（怎么落地；契约仍以 PLAN.md 为准）
-├── tools/  get_token.py（登录 → token_v2.json + 终端打印 JSON）、fixtures/qryImportantData.sample.json（M0 真实响应，脱敏）
-└── android/app/src/main/
-    ├── java/.../  alarm/（AlarmScheduler、AlarmReceiver、BootReceiver）、worker/（RefreshWorker、RefreshGate、ScheduleStateStore）
-    │              data/（TelecomApi、AuthStore、FlowRepository、model/ 五个 data class）
-    │              cache/RawCache（受 RAW_CACHE_ENABLED 控制）、notify/OngoingNotifier、widget/（FlowWidget、Receiver）、ui/（三个 Screen）
-    ├── res/xml/flow_widget_info.xml   # updatePeriodMillis="0"
-    ├── res/xml/data_extraction_rules.xml  # 排除 auth DataStore 的 cloud-backup/device-transfer
-    └── AndroidManifest.xml
-android/app/src/androidTest/java/.../  KeystoreRecoveryTest（KeyStore.deleteEntry / 注入坏密文，N7）
+├── PLAN.md              # 契约真源（本文件）
+├── IMPLEMENTATION.md    # 施工文档（怎么落地；契约仍以 PLAN.md 为准，只读）
+├── AGENTS.md            # AI 上手手册（写域 / 不变量 / 提交检查清单）
+├── README.md            # 对外落地页
+├── docs/                # 理解文档：README / onboarding / architecture / refresh-policy /
+│                        # ui-spec / protocol / tools / testing / operations
+├── tools/               # 电脑端：get_token.py、fetch_sample.py、pb_state.py、
+│                        # check_size.sh、probe_device.sh、research-*.md
+│   └── fixtures/        # 脱敏真实响应（sample / missing / userFluxPackage）、device-baseline.txt
+└── android/app/src/
+    ├── main/java/com/keke/telecomflow/
+    │   ├── TelecomFlowApp.kt、AppGraph.kt、MainActivity.kt
+    │   ├── core/        Consts、TimeUtil（CN_ZONE/isQuietHours/nextQuietEnd/shift）、AppClock、NetworkState
+    │   ├── net/         RequestBuilder、TelecomApi（OkHttp）、ApiOutcome（ApiClassifier）、NetworkMonitor
+    │   ├── data/        AuthStore、CredentialRepository、PayloadParser、FlowParser、FlowStore、
+    │   │                ScheduleStateStore、SnapshotStore、DataStores、model/Models
+    │   │                serial/（AppJson、TimeSerializers）
+    │   ├── worker/      RefreshGate、RefreshCoordinator、RefreshWorker、WorkEnqueuer、
+    │   │                RefreshEnqueuer、Backoff
+    │   ├── alarm/       AlarmScheduler、AlarmReceiver、BootReceiver、ManualRefreshReceiver、
+    │   │                ExactAlarmPermissionReceiver、ReceiverJobs
+    │   ├── plan/        PlanCalculator（PlanStatus / ForecastState / 文案与色值）
+    │   ├── notify/      RefreshNotifier（notifyAction 三态）、OngoingNotifier
+    │   ├── widget/      FlowWidget、FlowWidgetReceiver、WidgetRefreshCallback
+    │   ├── ui/          AppRoot、HomeScreen、ImportScreen、SettingsScreen、SettingsIntents、Format、Theme
+    │   └── cache/       RawCache（受 RAW_CACHE_ENABLED 控制）
+    ├── main/res/xml/flow_widget_info.xml         # updatePeriodMillis="0"，单 provider 拉伸
+    ├── main/res/xml/data_extraction_rules.xml    # 排除 auth DataStore 的 cloud-backup/device-transfer
+    ├── main/AndroidManifest.xml
+    ├── test/java/.../                            # JVM 单测（闸门 / 协调器 / 解析 / 快照 / 计算 / 格式化 …）
+    └── androidTest/java/.../device/              # 真机：ManualAppendTest、NotifyPermissionTest、SettingsEntryTest
 ```
 `androidTest` 与 `src/main` 同级（`android/app/src/androidTest/...`），不得放在 `src/main/androidTest` 下。
-`get_token.py` 输出约定：写 `token_v2.json`（`chmod 600`，字段同 §5.5，`at` 用带 offset 的 ISO-8601），并在终端打印同一份 JSON 供手动粘贴；常量集中在文件顶部（改常量不用重打包）；fixtures 入库前脱敏。`androidTest` 源集承载 N7 的 Keystore 失败注入（`KeyStore.deleteEntry()` / 向 `auth.preferences_pb` 写坏密文）。本仓库不计划单独的 review 答复或审查记录文件，结论一律回流本文件。
+`get_token.py` 输出约定：写 `token_v2.json`（`chmod 600`，字段同 §5.5，`at` 用带 offset 的 ISO-8601），并在终端打印同一份 JSON 供手动粘贴；常量集中在文件顶部（改常量不用重打包）；fixtures 入库前脱敏。
+Keystore 失败注入（`KeyStore.deleteEntry()` / 向 `auth.preferences_pb` 写坏密文）走 instrumentation 的等价路径；本仓库不设单独的 review 答复文件，结论一律回流本文件。
 
 ### 16.2 构建配置与体积门禁
 ```kotlin
@@ -863,10 +889,18 @@ android {
 
 ## 17. 附录：电脑端登录产出的 JSON
 ```json
-{"v": 2, "phone": "18900001234", "token": "8f3c1d7a9b2e4f60518c3a7d2e9b4f6012ab34cd56ef78",
- "provinceCode": "600101", "cityCode": "8441900",
+{"v": 2, "phone": "<PHONE>", "token": "<TOKEN>",
+ "provinceCode": "<PROVINCE_CODE>", "cityCode": "<CITY_CODE>",
  "clientType": "#12.2.0#channel50#iPhone 14 Pro#", "userAgent": "P216010901",
- "consts": {"source": "110003", "sourcePassword": "Sid98s", "shopId": "20002"},
+ "consts": {"source": "110003", "sourcePassword": "<SOURCE_PASSWORD>", "shopId": "20002"},
  "at": "2026-12-02T14:00:00+08:00"}
 ```
+上图所有敏感值均为占位符（真实值只在本地 `tools/token_v2.json`，权限 600、不入库）。
 导入校验：`v == 2` 且必填字段齐全、`at` 为带 offset 的合法 ISO-8601 → 解析为最终有效值并原子写入；任一致命项失败 → 整体拒绝且旧凭据逐字节不变（N8）；可选字段缺项或类型错误 → 该项回落 §5.1 默认值；导入成功后展示号码确认 + `at` 距今时长。
+
+## 18. 修订记录（短表）
+
+| 版本 | 关键变更 |
+|---|---|
+| v1.4 | ① 语音主口径改为「通用语音」（`voiceBars` 中含「通用」的条目），欠费改取 `arrear` 优先；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§5.3、§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据；**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。 |
+| v1.5 | ① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）。② 追认 `DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。 |
