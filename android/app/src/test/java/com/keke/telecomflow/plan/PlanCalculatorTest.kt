@@ -138,6 +138,22 @@ class PlanCalculatorTest {
     }
 
     @Test
+    fun deviationExactlyAtThreshold_isSlightlyFast() {
+        // 边界（W2）：偏差 ≈ 0.15（浮点略小于阈值）→ 代码用 `<=`，必须判 SLIGHTLY_FAST 而不是 FAST。
+        // 构造：daysInMonth=100 / elapsedDays=20.0 → timePct=0.2；used=350/total=1000 → usagePct=0.35
+        val boundary = summary(used = 350L, balance = 650L, over = 0L)
+        val status = PlanStatus.evaluate(boundary, elapsedDays = 20.0, daysInMonth = 100)
+        val deviation = status.deviation!!
+        assertTrue("偏差应≈0.15，实际 $deviation", Math.abs(deviation - 0.15) < 1e-9)
+        assertEquals(PlanLevel.SLIGHTLY_FAST, status.level)
+
+        // 越过阈值（≈0.16）必须落 FAST，避免边界判据过宽
+        val beyond = summary(used = 360L, balance = 640L, over = 0L)
+        val fast = PlanStatus.evaluate(beyond, elapsedDays = 20.0, daysInMonth = 100)
+        assertEquals(PlanLevel.FAST, fast.level)
+    }
+
+    @Test
     fun elapsedDays_isFractional_andDaysInMonthFollowsCalendar() {
         val midday = Instant.parse("2026-12-17T04:00:00Z")   // 12:00 CST
         val early = Instant.parse("2026-12-17T00:00:00Z")    // 08:00 CST

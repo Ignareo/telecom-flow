@@ -70,10 +70,6 @@ private fun FlowWidgetContent(summary: FlowSummary?) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "剩余通用流量",
-                style = TextStyle(fontSize = 12.sp, color = ColorProvider(Color(0xFFB0B8C0))),
-            )
-            Text(
                 text = summary?.commonBalanceKb.gbText(),
                 style = TextStyle(
                     fontSize = 22.sp,

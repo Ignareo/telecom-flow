@@ -11,3 +11,11 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />
+<!--
+  尺寸口径（W5 结论）：单 provider 拉伸，不为 4×1 另建 provider。
+  - 默认落位 2×1（targetCellWidth/Height = 2/1，minWidth/Height = 110dp/40dp）
+  - 用户可横向拉到 4×1、纵向拉高：resizeMode = horizontal|vertical，
+    minResizeWidth/Height 取 2×1 下限，布局用 fillMaxSize + defaultWeight 自适应
+  - 不新建第二个 provider 的理由：两个 provider 会出现两张独立桌面卡片、各自维护实例 id 与
+    刷新时序，而 4×1 与 2×1 内容完全相同（只有宽度不同），拉伸即可，无需重复注册。
+-->

@@ -4439,7 +4439,7 @@ instrumentation 先装 `app-debug-androidTest.apk` 再
 | N2 | 通知关：不建通知、无自建服务、调度继续 | M2 | instrumentation+真机命令 | `am instrument -e class com.keke.telecomflow.device.NotifyPermissionTest`（§9.2） | instrumentation exit 0（OK 2 tests） |
 | N3 | Gate 前离线：failStreak/lastAttemptAt/lastSuccessAt/nextEligibleAt 前后不变 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_offline_writesNothing_andNeverPosts"` | 单测 exit 0 |
 | N4 | X201 退出退避且不计数：nextEligibleAt→null、failStreak 仍 1、重导入后清零 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt"` | 单测 exit 0 |
-| N5 | commonTotalKb 为 null/0 均无除法、无 NaN/Infinity、文案「—」 | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地 |
+| N5 | `commonTotalKb` 为 null/0 均无除法、无 NaN/Infinity、文案「—」；0 与 null 文案可区分 | M4 | 单测 | `--tests "com.keke.telecomflow.plan.PlanCalculatorTest.nullAndZero_produceDistinguishableTexts_andNoNonFinite"` | M4 已交付；同族 `totalZero_isNotApplicable_noDivision`、`totalNull_isNotApplicable_andDerivedAreDash` |
 | N6 | 原始 JSON 不写 DataStore；releaseLike 下 cache/last_raw.json 不存在 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | RawCache/releaseLike 取证未落地 |
 | N7 | allowBackup=false；坏密文不崩，清凭据 + 进导入页 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） |  |
 | N8 | 无效导入不覆盖旧凭据、不生成 importId、不写任何文件 | M3 回填 | instrumentation（M3 交付） | —（M3 交付时填） | 单测层已有 PayloadParserTest；sha256 面待 instrumentation |
