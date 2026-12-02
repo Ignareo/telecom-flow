@@ -1,0 +1,31 @@
+# 构建产物
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# 本地环境
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 凭据与密钥（绝不入库）
+*.jks
+*.keystore
+keystore.properties
+tools/token_v2.json
+tools/.env
+token_v2.json
+.env
+
+# 运行时缓存
+cache/
+last_raw.json
+
+# 设备日志
+*.log
+logcat*.txt
