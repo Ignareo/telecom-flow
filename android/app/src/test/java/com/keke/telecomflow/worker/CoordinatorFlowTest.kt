@@ -62,7 +62,10 @@ class CoordinatorFlowTest {
         assertEquals(RunReport.Success, report)
         // 唯一写序：写 attempt → 出网 → 写 success → 写 UI 镜像 → 通知 → 重排 alarm
         assertEquals(
-            listOf("store.update", "api.query", "store.update", "flow.write", "notify.update", "alarm.schedule"),
+            listOf(
+                "store.update", "api.query", "store.update", "flow.write",
+                "notify.update", "widget.update", "alarm.schedule",
+            ),
             h.events,
         )
         // ① Run 的第一次写入只有 lastAttemptAt（同一个 edit，一个事务）
@@ -80,6 +83,35 @@ class CoordinatorFlowTest {
         assertNull(successWrite.nextEligibleAt)
         assertEquals(0, successWrite.failStreak)
         assertEquals(baseNow, h.writtenSummary?.fetchedAt)
+    }
+
+    @Test
+    fun run_writesSnapshotAfterSummary_andUpdatesWidgetsLast() = runBlocking {
+        // 带 totalAmount 的响应才满足「快照必需字段齐全」（§3.6），否则 buildSnapshot 返回 null
+        val h = harness(outcome = successOutcomeWithTotal())
+        assertEquals(RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+
+        val flowIndex = h.events.indexOf("flow.write")
+        val snapshotIndex = h.events.indexOf("snapshot.write")
+        val notifyIndex = h.events.indexOf("notify.update")
+        val widgetIndex = h.events.indexOf("widget.update")
+        // 写序：先 UI 镜像 → 再快照 → 再通知 → 最后组件（组件只读缓存）
+        assertTrue(flowIndex in 0 until snapshotIndex)
+        assertTrue(snapshotIndex < notifyIndex)
+        assertTrue(notifyIndex < widgetIndex)
+        assertEquals(1, h.widgetUpdates)
+        val snapshot = h.recordedSnapshot!!
+        assertEquals(baseNow, snapshot.at)
+        assertEquals(2_097_152L, snapshot.commonBalanceKb)
+        assertEquals(3_145_728L, snapshot.totalAmountUsedKb)
+    }
+
+    @Test
+    fun skip_doesNotWriteSnapshotNorTouchWidgets() = runBlocking {
+        val h = harness(online = false)
+        h.coordinator.runOnce(Trigger.SCHEDULED)
+        assertTrue(h.events.none { it == "snapshot.write" || it == "widget.update" })
+        assertEquals(0, h.widgetUpdates)
     }
 
     @Test
@@ -300,6 +332,8 @@ class CoordinatorFlowTest {
         var posts: Int = 0,
         var stateAtPost: ScheduleState = ScheduleState(),
         var writtenSummary: FlowSummary? = null,
+        var recordedSnapshot: com.keke.telecomflow.data.model.DailySnapshot? = null,
+        var widgetUpdates: Int = 0,
     )
 
     private class FakeClock(private val fixed: Instant) : AppClock {
@@ -402,6 +436,8 @@ class CoordinatorFlowTest {
         online: Boolean = true,
         outcome: ApiOutcome = successOutcome(),
         hasCredential: Boolean = true,
+        recordSnapshot: (suspend (com.keke.telecomflow.data.model.DailySnapshot) -> Unit)? = null,
+        updateWidgets: (suspend () -> Unit)? = null,
     ): Harness {
         val active = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = active
@@ -430,6 +466,14 @@ class CoordinatorFlowTest {
                 events += "flow.write"
                 harness.writtenSummary = summary
             },
+            recordSnapshot = { snapshot ->
+                events += "snapshot.write"
+                harness.recordedSnapshot = snapshot
+            },
+            updateWidgets = {
+                events += "widget.update"
+                harness.widgetUpdates += 1
+            },
             rescheduleAlarm = { events += "alarm.schedule" },
             online = { online },
             clock = FakeClock(now),
@@ -450,6 +494,18 @@ class CoordinatorFlowTest {
         importedAt = now,
         importId = IMPORT_ID,
     )
+
+    private fun successOutcomeWithTotal(): ApiOutcome.Success {
+        val payload = """
+            {"responseData":{"resultCode":"0000","data":{
+              "flowInfo":{
+                "commonFlow":{"used":"1048576","balance":"2097152"},
+                "totalAmount":{"used":"3145728","balance":"4194304"}
+              }
+            }}}
+        """.trimIndent()
+        return ApiOutcome.Success(Json.parseToJsonElement(payload) as JsonObject)
+    }
 
     private fun successOutcome(): ApiOutcome.Success {
         val payload = """

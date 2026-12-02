@@ -1,0 +1,145 @@
+package com.keke.telecomflow.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.keke.telecomflow.core.Consts
+import com.keke.telecomflow.data.model.DailySnapshot
+import com.keke.telecomflow.data.serial.AppJson
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import java.time.Duration
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+enum class ResetReason { CROSS_MONTH, PLAN_CHANGED }
+
+sealed interface SnapshotUpdate {
+    /** 当天已有快照 → 原样保留（first-of-day 不可变）。 */
+    data object Unchanged : SnapshotUpdate
+
+    data class Appended(val snapshots: List<DailySnapshot>) : SnapshotUpdate
+
+    data class Reset(val snapshots: List<DailySnapshot>, val reason: ResetReason) : SnapshotUpdate
+}
+
+/** 快照规则的纯函数口径，单测直接打这里（§9.1 的 SnapshotStoreTest）。 */
+object SnapshotRules {
+
+    fun update(buffer: List<DailySnapshot>, incoming: DailySnapshot): SnapshotUpdate {
+        val last = buffer.lastOrNull()
+        // 1) first-of-day：同一 date 只保留当天首次成功值，同日不覆盖
+        if (last != null && last.date == incoming.date) return SnapshotUpdate.Unchanged
+        // 2) 跨月（自然月）→ 清空缓冲
+        if (last != null && YearMonth.from(last.date) != YearMonth.from(incoming.date)) {
+            return SnapshotUpdate.Reset(listOf(incoming), ResetReason.CROSS_MONTH)
+        }
+        // 3) 套餐变更 → 清空缓冲，当天不出「连续消耗」提示
+        if (last != null && planChanged(last, incoming)) {
+            return SnapshotUpdate.Reset(listOf(incoming), ResetReason.PLAN_CHANGED)
+        }
+        // 4) 追加并裁剪到 31 条（按 date 升序丢最旧）
+        return SnapshotUpdate.Appended((buffer + incoming).takeLast(Consts.SNAPSHOT_LIMIT))
+    }
+
+    /**
+     * 套餐变更判定（P1 口径）：
+     * ① `commonBalanceKb` 上升 > 1024 KB 且 `commonUsedKb` 未下降；或
+     * ② 派生总量变化 > 5%（`previousTotal <= 0` 时跳过百分比判断，不除零）。
+     */
+    fun planChanged(previous: DailySnapshot, current: DailySnapshot): Boolean {
+        val balanceJump = current.commonBalanceKb - previous.commonBalanceKb > Consts.PLAN_CHANGE_BALANCE_KB
+        val usedNotDown = current.commonUsedKb >= previous.commonUsedKb
+        if (balanceJump && usedNotDown) return true
+        val previousTotal = previous.commonUsedKb + previous.commonBalanceKb
+        if (previousTotal <= 0L) return false                       // 守卫：不除零
+        val currentTotal = current.commonUsedKb + current.commonBalanceKb
+        val ratio = abs(currentTotal - previousTotal).toDouble() / previousTotal.toDouble()
+        return ratio > Consts.PLAN_CHANGE_RATIO
+    }
+
+    /** 趋势判定：需要 4 条快照 = 3 个连续有效日差，且 3 天都 > 1.5 × 判定时刻的日均可用。 */
+    fun trendWarning(snapshots: List<DailySnapshot>, dailyAllowanceKb: Double?): TrendView {
+        if (snapshots.size < Consts.TREND_REQUIRED_SNAPSHOTS) {
+            return TrendView(TrendLevel.INSUFFICIENT, emptyList())
+        }
+        val window = snapshots.takeLast(Consts.TREND_REQUIRED_SNAPSHOTS)
+        val days = mutableListOf<TrendDay>()
+        for (index in 1 until window.size) {
+            val previous = window[index - 1]
+            val current = window[index]
+            if (ChronoUnit.DAYS.between(previous.date, current.date) != 1L) {
+                return TrendView(TrendLevel.INSUFFICIENT, emptyList())
+            }
+            val elapsed = Duration.between(previous.at, current.at)
+            if (elapsed < Consts.SNAPSHOT_MIN_GAP || elapsed > Consts.SNAPSHOT_MAX_GAP) {
+                return TrendView(TrendLevel.INSUFFICIENT, emptyList())
+            }
+            val deltaKb = current.commonUsedKb - previous.commonUsedKb
+            if (deltaKb <= 0L) return TrendView(TrendLevel.INSUFFICIENT, emptyList())
+            // 按采样间隔归一化到 24h
+            val perDay = deltaKb.toDouble() * Consts.SECONDS_PER_DAY / elapsed.seconds.toDouble()
+            days += TrendDay(current.date, perDay)
+        }
+        val allowance = dailyAllowanceKb ?: return TrendView(TrendLevel.UNKNOWN, days)
+        val threshold = allowance * Consts.TREND_FACTOR
+        val level = if (days.all { it.usedKbPerDay > threshold }) TrendLevel.HIGH else TrendLevel.NORMAL
+        return TrendView(level, days)
+    }
+}
+
+enum class TrendLevel { HIGH, NORMAL, UNKNOWN, INSUFFICIENT }
+
+data class TrendDay(val date: LocalDate, val usedKbPerDay: Double)
+
+data class TrendView(val level: TrendLevel, val days: List<TrendDay>)
+
+/** 落盘：单 JSON 值，31 条上限，写入前全部过 [SnapshotRules]。 */
+class SnapshotStore(
+    private val dataStore: DataStore<Preferences>,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val serializer = ListSerializer(DailySnapshot.serializer())
+
+    /** UI 只读流（趋势提示），不参与写入判定。 */
+    val snapshots: Flow<List<DailySnapshot>> = dataStore.data.map { prefs ->
+        prefs[KEY_SNAPSHOTS]?.let { raw ->
+            runCatching { AppJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
+        } ?: emptyList()
+    }
+
+    suspend fun read(): List<DailySnapshot> = withContext(io) {
+        val raw = dataStore.data.first()[KEY_SNAPSHOTS] ?: return@withContext emptyList()
+        runCatching { AppJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun record(snapshot: DailySnapshot): SnapshotUpdate = withContext(io) {
+        var applied: SnapshotUpdate = SnapshotUpdate.Unchanged
+        dataStore.edit { prefs ->
+            val buffer = prefs[KEY_SNAPSHOTS]?.let {
+                runCatching { AppJson.decodeFromString(serializer, it) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            val update = SnapshotRules.update(buffer, snapshot)
+            applied = update
+            val next = when (update) {
+                SnapshotUpdate.Unchanged -> buffer
+                is SnapshotUpdate.Appended -> update.snapshots
+                is SnapshotUpdate.Reset -> update.snapshots
+            }
+            prefs[KEY_SNAPSHOTS] = AppJson.encodeToString(serializer, next)
+        }
+        applied
+    }
+
+    private companion object {
+        val KEY_SNAPSHOTS = stringPreferencesKey("snapshots")
+    }
+}

@@ -3993,7 +3993,7 @@ private fun FlowWidgetContent(summary: FlowSummary?) {
                     ),
                 )
                 Text(
-                    text = summary?.fetchedAt?.toString() ?: "尚无数据",
+                    text = summary?.fetchedAt.agoText(Instant.now()) ?: "尚无数据",
                     style = TextStyle(fontSize = 10.sp, color = ColorProvider(Color(0xFF88909A))),
                 )
             }
@@ -4222,6 +4222,14 @@ object PlanCalculator {
         return "日均可用 %.1f MB".format(dailyAllowanceKb / 1024.0)
     }
 
+    /** 趋势提示文案（§3.6）：只用 `TrendView.level`，不在这里重算用量。 */
+    fun trendText(level: com.keke.telecomflow.data.TrendLevel): String = when (level) {
+        com.keke.telecomflow.data.TrendLevel.HIGH -> "最近 3 天用量偏高（均高于日均可用 1.5 倍）"
+        com.keke.telecomflow.data.TrendLevel.NORMAL -> "最近 3 天用量正常"
+        com.keke.telecomflow.data.TrendLevel.UNKNOWN -> "最近 3 天用量正常（日均可用未知，无法比较）"
+        com.keke.telecomflow.data.TrendLevel.INSUFFICIENT -> "快照不足，暂不评估趋势"
+    }
+
     fun forecastText(forecast: ForecastState?): String = when (forecast) {
         null, ForecastState.NoTotal -> "数据不完整，暂不预测"
         ForecastState.Metered -> "按量计费/不限量，无预测"
@@ -4380,7 +4388,7 @@ instrumentation 先装 `app-debug-androidTest.apk` 再
 | S6 | X201：不计数、退出退避、只提示一次、不推进 lastAttemptAt | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt"` | 单测 exit 0 |
 | S7 | 白名单/精确闹钟入口只跳系统页、不静默申请 | M2 | instrumentation | `am instrument -e class com.keke.telecomflow.device.SettingsEntryTest`（§9.2） | instrumentation exit 0（OK 4 tests） |
 | S8 | 前台补刷不重排既有 alarm；无自建服务；被 TOO_SOON 时零写 | M2 | 真机命令+单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.skip_tooSoon_writesNothing_andNeverPosts"` | 单测 exit 0 |
-| S9 | 总量 0 与 null 都不做除法、显示「—」、无 NaN/Infinity | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地，不在 M2 判据内 |
+| S9 | 总量 0 与 null 都不做除法、显示「—」、无 NaN/Infinity | M4 | 单测 | `--tests "com.keke.telecomflow.plan.PlanCalculatorTest.totalZero_isNotApplicable_noDivision"` | 同族：`totalNull_isNotApplicable_andDerivedAreDash`、`nullAndZero_produceDistinguishableTexts_andNoNonFinite` |
 | S10 | 通知权限允许/拒绝两态：允许可见、拒绝降级不崩 | M2 | instrumentation | `am instrument -e class com.keke.telecomflow.device.NotifyPermissionTest`（§9.2） | instrumentation exit 0（OK 2 tests） |
 | S11 | 首装三时间字段 null：不触发 TOO_SOON，仍受其它闸门约束 | M2 | 单测 | `--tests "com.keke.telecomflow.gate.RefreshGateTest.firstInstall_nullTimestamps_noTooSoon"` | 单测 exit 0 |
 | S12 | 未知字段落 null 不写 0；flowList 四分支 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.missingNodes_areNull"` | 单测 exit 0 |
@@ -4401,7 +4409,7 @@ instrumentation 先装 `app-debug-androidTest.apk` 再
 | N10 | 缺节点落 null（字面 0 视为失败） | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.missingNodes_areNull"` | 单测 exit 0 |
 | N11 | 早触发三例 + 候选 ≥ now+MIN_ALARM_LEAD，alarm 无重复 | M2 | 单测+真机命令 | `--tests "com.keke.telecomflow.alarm.AlarmCandidateTest.candidate_isAlwaysAtLeastMinLead"` | 单测 exit 0 |
 | N12 | 不启动 Activity 也能完成启动恢复 | M2 | 单测 | `--tests "com.keke.telecomflow.data.ScheduleStateStoreTest.load_runsRecoveryWithoutActivity"` | 单测 exit 0 |
-| N13 | 超量优先级：over>0 恒 OVER；over=0 不得判已超量 | M3 回填 | 单测（M3 交付） | —（M3 交付时填） | 计算层未落地 |
+| N13 | 超量优先级：over>0 恒 OVER；over=0 不得判已超量 | M4 | 单测 | `--tests "com.keke.telecomflow.plan.PlanCalculatorTest.overTakesPrecedence_evenWhenTotalMissing"` | 反例：`overZero_isNotOver`、`overNull_isNotOver` |
 | S18 | 真实 fixture：通用语音 6002 / 合计 8002；欠费取 arrear；字面 0 与空串区分 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.realFixture_numericStringsParsed_emptyAndMissingAreNull"` | 单测 exit 0 |
 | S19 | 欠费 arrear 优先、缺失回落 balance；旧 JSON 反序列化不崩 | M2 | 单测 | `--tests "com.keke.telecomflow.data.FlowParserTest.arrear_missingOrEmpty_fallsBackToBalance"` | 单测 exit 0 |
 | S20 | 写序：Run 先 lastAttemptAt → POST → 成功先 lastSuccessAt 后 fetchedAt；Skip 零写 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary"` | 单测 exit 0 |
@@ -4410,6 +4418,7 @@ instrumentation 先装 `app-debug-androidTest.apk` 再
 | S23 | unique work 名与策略逐格；周期硬下限 15 分钟 | M2 | 单测 | `--tests "com.keke.telecomflow.worker.WorkEnqueuerPolicyTest.oncePolicy_manualAppendsOthersKeep"` | 单测 exit 0 |
 | S24 | 通知开关/权限三态判定 | M2 | 单测 | `--tests "com.keke.telecomflow.notify.NotifyActionTest.switchOff_cancels_evenWithPermission"` | 单测 exit 0 |
 | S25 | 回连去重：在途合并、异常上报不崩 | M2 | 单测 | `--tests "com.keke.telecomflow.net.ConnectivityDispatcherTest.failure_doesNotLeaveTheGateStuck_andIsReportedNotThrown"` | 单测 exit 0 |
+| S27 | 日快照规则：first-of-day 不可变、跨月清空、套餐变更清空、缓冲不超 31 条、趋势四态 | M4 | 单测 | `--tests "com.keke.telecomflow.data.SnapshotStoreTest"` | 12 例；趋势阈值 = 日均可用 × 1.5，4 条快照 = 3 个连续有效日差 |
 | S26 | 无凭据时 CONNECTIVITY 不入队、不出网、只落 needsReimport | M2 | 单测 | `--tests "com.keke.telecomflow.worker.CoordinatorFlowTest.request_connectivityWithoutCredential_doesNotEnqueue_andMarksReimport"` | 单测 exit 0 |
 
 ### 9.2 instrumentation 清单

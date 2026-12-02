@@ -5,7 +5,9 @@ import com.keke.telecomflow.core.AppClock
 import com.keke.telecomflow.data.CredentialRepository
 import com.keke.telecomflow.data.FlowParser
 import com.keke.telecomflow.data.ScheduleStateRepository
+import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.data.model.AuthCredential
+import com.keke.telecomflow.data.model.DailySnapshot
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.data.model.ScheduleState
 import com.keke.telecomflow.net.ApiOutcome
@@ -40,6 +42,10 @@ class RefreshCoordinator(
     private val enqueuer: RefreshEnqueuer,
     private val notifier: RefreshNotifier,
     private val writeSummary: suspend (FlowSummary) -> Unit,
+    /** 写日快照（M4）：缺必需字段时由 [buildSnapshot] 返回 null，调用方不写（§3.6）。 */
+    private val recordSnapshot: suspend (DailySnapshot) -> Unit = {},
+    /** 刷新全部小组件（M3）：只读缓存，组件自己不出网。 */
+    private val updateWidgets: suspend () -> Unit = {},
     private val rescheduleAlarm: suspend () -> Unit,
     private val online: () -> Boolean,
     private val clock: AppClock,
@@ -100,12 +106,30 @@ class RefreshCoordinator(
         scheduleStore.update { onSuccess(now, it) }
         writeSummary(summary)
 
+        // 快照按 first-of-day / 跨月 / 套餐变更规则落盘；缺必需数据不写（§3.6）
+        buildSnapshot(summary, now)?.let { snapshot -> recordSnapshot(snapshot) }
+
         notifier.update(
             summary = summary,
             enabled = scheduleStore.load().notificationsEnabled,
             now = clock.now(),
         )
+        updateWidgets()   // 组件刷新唯一触发点：成功路径末尾（§6.6）
         return RunReport.Success
+    }
+
+    /** 快照必需字段齐才返回；任一为 null 返回 null（不用 0 代替，§3.6）。 */
+    private fun buildSnapshot(summary: FlowSummary, now: Instant): DailySnapshot? {
+        val used = summary.commonUsedKb ?: return null
+        val balance = summary.commonBalanceKb ?: return null
+        val totalUsed = summary.totalAmountUsedKb ?: return null
+        return DailySnapshot(
+            date = now.atZone(CN_ZONE).toLocalDate(),
+            at = now,
+            commonUsedKb = used,
+            commonBalanceKb = balance,
+            totalAmountUsedKb = totalUsed,
+        )
     }
 
     /**

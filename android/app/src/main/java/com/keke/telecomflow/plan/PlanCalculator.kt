@@ -1,0 +1,169 @@
+package com.keke.telecomflow.plan
+
+import com.keke.telecomflow.core.CN_ZONE
+import com.keke.telecomflow.data.model.FlowSummary
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.max
+
+enum class PlanLevel { OVER, NOT_APPLICABLE, AMPLE, SLIGHTLY_FAST, FAST }
+
+data class PlanStatus(
+    val level: PlanLevel,
+    val usagePct: Double?,
+    val deviation: Double?,
+) {
+    companion object {
+        /**
+         * 状态等级唯一判据（P4）：
+         * ① `commonOverKb != null && > 0` → OVER（最高优先级，即使 total 缺失）
+         * ② `total == null || total == 0 || used == null` → NOT_APPLICABLE
+         * ③ 偏差 ≤ 0 充足 / ≤ 0.15 略快 / > 0.15 偏快
+         */
+        fun evaluate(summary: FlowSummary, elapsedDays: Double, daysInMonth: Int): PlanStatus {
+            val over = summary.commonOverKb
+            if (over != null && over > 0L) {
+                // 已超量：usagePct / deviation 一律 null（P5 / PLAN §11.2），UI 只显示「已超量」标签
+                return PlanStatus(PlanLevel.OVER, null, null)
+            }
+
+            val total = summary.commonTotalKb
+            val used = summary.commonUsedKb
+            if (total == null || total == 0L || used == null) {
+                return PlanStatus(PlanLevel.NOT_APPLICABLE, null, null)
+            }
+
+            val usagePct = used.toDouble() / total.toDouble()
+            val timePct = (elapsedDays / daysInMonth.toDouble()).coerceIn(0.0, 1.0)
+            val deviation = usagePct - timePct
+            val level = when {
+                deviation <= 0.0 -> PlanLevel.AMPLE
+                deviation <= PlanCalculator.SLIGHTLY_FAST_THRESHOLD -> PlanLevel.SLIGHTLY_FAST
+                else -> PlanLevel.FAST
+            }
+            return PlanStatus(level, usagePct, deviation)
+        }
+    }
+}
+
+sealed interface ForecastState {
+    data object NoTotal : ForecastState          // 「数据不完整，暂不预测」
+    data object Metered : ForecastState          // 「按量计费/不限量，无预测」
+    data object TooEarly : ForecastState         // 「本月初，暂不预测」
+    data object MonthAlmostOver : ForecastState  // 「本月剩余不足半天」
+    data class Value(
+        val projectedUsedKb: Double,
+        val projectedBalanceKb: Double,
+        val exhaustDate: LocalDate?,
+    ) : ForecastState
+}
+
+object PlanCalculator {
+
+    /** 偏差分档阈值（PLAN §11.2）：≤0 充裕；≤0.15 略快；>0.15 偏快。 */
+    const val SLIGHTLY_FAST_THRESHOLD: Double = 0.15
+
+    const val MIN_ELAPSED_DAYS_FOR_FORECAST: Double = 2.0
+    const val MIN_REMAIN_DAYS: Double = 0.5
+
+    fun daysInMonth(now: Instant, zone: ZoneId = CN_ZONE): Int =
+        now.atZone(zone).toLocalDate().lengthOfMonth()
+
+    /** `elapsedDays` 必须是分数：整数口径会让月末时间进度恒 100%（PLAN §11.1）。 */
+    fun elapsedDays(now: Instant, zone: ZoneId = CN_ZONE): Double {
+        val local = now.atZone(zone)
+        return (local.dayOfMonth - 1).toDouble() + local.toLocalTime().toSecondOfDay().toDouble() / 86_400.0
+    }
+
+    fun remainDays(elapsedDays: Double, daysInMonth: Int): Double = daysInMonth.toDouble() - elapsedDays
+
+    /** 日均可用：只在 `remainDays >= 0.5` 且 `common*` 齐全时有值。 */
+    fun dailyAllowanceKb(summary: FlowSummary, elapsedDays: Double, daysInMonth: Int): Double? {
+        val balance = summary.commonBalanceKb ?: return null
+        if (summary.commonUsedKb == null) return null
+        val remain = remainDays(elapsedDays, daysInMonth)
+        if (remain < MIN_REMAIN_DAYS) return null
+        return balance.toDouble() / remain
+    }
+
+    fun forecastState(
+        summary: FlowSummary,
+        elapsedDays: Double,
+        daysInMonth: Int,
+        now: Instant,
+        zone: ZoneId = CN_ZONE,
+    ): ForecastState {
+        val used = summary.commonUsedKb
+        val balance = summary.commonBalanceKb
+        val total = summary.commonTotalKb
+        if (used == null || balance == null) return ForecastState.NoTotal
+        if (total == null) return ForecastState.NoTotal        // 缺字段 ≠ 0：不预测，不说「按量」
+        if (total == 0L) return ForecastState.Metered          // 接口明确给 0 才走「按量/不限量」
+        val remain = remainDays(elapsedDays, daysInMonth)
+        if (remain < MIN_REMAIN_DAYS) return ForecastState.MonthAlmostOver
+        if (elapsedDays < MIN_ELAPSED_DAYS_FOR_FORECAST) return ForecastState.TooEarly
+
+        val ratePerDay = used.toDouble() / max(elapsedDays, MIN_REMAIN_DAYS)
+        val projectedUsed = used + ratePerDay * max(remain, 0.0)
+        val projectedBalance = balance - ratePerDay * max(remain, 0.0)
+        val exhaustDate = if (projectedBalance < 0.0) {
+            now.atZone(zone).toLocalDate().plusDays(max(1L, (balance / ratePerDay).toLong()))
+        } else {
+            null
+        }
+        return ForecastState.Value(projectedUsed, projectedBalance, exhaustDate)
+    }
+
+    // ---- 文案（UI 与小组件共用；不参与计算，禁止在这里二次算偏差） ----
+
+    fun statusLabel(status: PlanStatus?): String = when (status?.level) {
+        PlanLevel.OVER -> "已超量"
+        PlanLevel.NOT_APPLICABLE -> "不适用"
+        PlanLevel.AMPLE -> "充裕"
+        PlanLevel.SLIGHTLY_FAST -> "略快"
+        PlanLevel.FAST -> "偏快"
+        null -> "—"
+    }
+
+    /** 0x AARRGGBB：绿 / 黄 / 橙 / 红 / 灰。颜色只是辅助，必须同时有文字标签。 */
+    fun statusColorArgb(status: PlanStatus?): Long = when (status?.level) {
+        PlanLevel.AMPLE -> 0xFF2E7D32
+        PlanLevel.SLIGHTLY_FAST -> 0xFFF9A825
+        PlanLevel.FAST -> 0xFFEF6C00
+        PlanLevel.OVER -> 0xFFC62828
+        else -> 0xFF757575
+    }
+
+    fun usageLine(summary: FlowSummary?, status: PlanStatus?): String {
+        if (summary == null || status == null) return "—"
+        val total = summary.commonTotalKb
+        if (total == null || total == 0L) return "—"
+        val pct = status.usagePct?.let { "%.0f%%".format(it * 100) } ?: "—"
+        val deviation = status.deviation?.let { "%+.1f%%".format(it * 100) } ?: "—"
+        return "已用 $pct · 偏差 $deviation"
+    }
+
+    fun allowanceLine(dailyAllowanceKb: Double?): String {
+        if (dailyAllowanceKb == null) return "日均可用 —"
+        return "日均可用 %.1f MB".format(dailyAllowanceKb / 1024.0)
+    }
+
+    fun forecastText(forecast: ForecastState?): String = when (forecast) {
+        null, ForecastState.NoTotal -> "数据不完整，暂不预测"
+        ForecastState.Metered -> "按量计费/不限量，无预测"
+        ForecastState.TooEarly -> "本月初，暂不预测"
+        ForecastState.MonthAlmostOver -> "本月剩余不足半天"
+        is ForecastState.Value -> forecast.exhaustDate?.let { date ->
+            "按当前速度，预计 ${date.monthValue} 月 ${date.dayOfMonth} 日左右用尽"
+        } ?: "按当前速度，月底剩余约 %.2f GB".format(forecast.projectedBalanceKb / 1024.0 / 1024.0)
+    }
+
+    /** 趋势提示文案（§3.6）：只用 `TrendView.level`，不在这里重算用量。 */
+    fun trendText(level: com.keke.telecomflow.data.TrendLevel): String = when (level) {
+        com.keke.telecomflow.data.TrendLevel.HIGH -> "最近 3 天用量偏高（均高于日均可用 1.5 倍）"
+        com.keke.telecomflow.data.TrendLevel.NORMAL -> "最近 3 天用量正常"
+        com.keke.telecomflow.data.TrendLevel.UNKNOWN -> "最近 3 天用量正常（日均可用未知，无法比较）"
+        com.keke.telecomflow.data.TrendLevel.INSUFFICIENT -> "快照不足，暂不评估趋势"
+    }
+}

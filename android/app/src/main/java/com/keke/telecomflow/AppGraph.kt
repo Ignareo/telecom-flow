@@ -9,12 +9,15 @@ import com.keke.telecomflow.core.SystemAppClock
 import com.keke.telecomflow.data.AuthStore
 import com.keke.telecomflow.data.FlowStore
 import com.keke.telecomflow.data.ScheduleStateStore
+import com.keke.telecomflow.data.SnapshotStore
 import com.keke.telecomflow.data.authDataStore
+import com.keke.telecomflow.data.dailyDataStore
 import com.keke.telecomflow.data.flowDataStore
 import com.keke.telecomflow.data.scheduleDataStore
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.OkHttpTelecomApi
+import com.keke.telecomflow.widget.WidgetUpdater
 import com.keke.telecomflow.net.TelecomApi
 import com.keke.telecomflow.notify.OngoingNotifier
 import com.keke.telecomflow.notify.RefreshNotifier
@@ -41,6 +44,10 @@ class AppGraph(context: Context) {
     val clock: AppClock = SystemAppClock
     val networkState: NetworkState = NetworkState(appContext)
     val flowStore: FlowStore = FlowStore(appContext.flowDataStore)
+    /** 31 条日快照（M4）：first-of-day / 跨月 / 套餐变更规则都在 `SnapshotRules`。 */
+    val snapshotStore: SnapshotStore = SnapshotStore(appContext.dailyDataStore)
+    /** 小组件刷新出口（M3）：只读 FlowSummary 缓存。 */
+    val widgetUpdater: WidgetUpdater = WidgetUpdater(appContext)
     val api: TelecomApi = OkHttpTelecomApi()
     val notifier: RefreshNotifier = OngoingNotifier(appContext)
     val workEnqueuer: WorkEnqueuer = WorkEnqueuer(appContext)
@@ -75,6 +82,8 @@ class AppGraph(context: Context) {
             enqueuer = workEnqueuer,
             notifier = notifier,
             writeSummary = { summary: FlowSummary -> flowStore.write(summary) },
+            recordSnapshot = { snapshot -> snapshotStore.record(snapshot) },
+            updateWidgets = { widgetUpdater.updateAll() },
             rescheduleAlarm = { alarmScheduler.scheduleQuietly() },
             online = { networkState.isOnline() },
             clock = clock,

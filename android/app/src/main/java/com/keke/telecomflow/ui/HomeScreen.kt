@@ -22,8 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.keke.telecomflow.AppGraph
+import com.keke.telecomflow.core.CN_ZONE
+import com.keke.telecomflow.data.SnapshotRules
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.plan.PlanCalculator
+import com.keke.telecomflow.plan.PlanStatus
 import com.keke.telecomflow.worker.Trigger
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -100,6 +106,10 @@ fun HomeScreen(
 
         message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall) } }
 
+        summary?.let { current ->
+            item { PlanCard(graph = graph, summary = current) }
+        }
+
         if (summary == null) {
             item {
                 Text(
@@ -124,6 +134,40 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 计算层卡片（M4）：等级只用 `PlanStatus.evaluate` 的返回值，文案与颜色都来自 `PlanCalculator`，
+ * 本组件不重算偏差（PLAN §11 / P4）。任何输入为 null 时显示「—」，不显示 NaN。
+ */
+@Composable
+private fun PlanCard(graph: AppGraph, summary: FlowSummary) {
+    val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())
+    val now = Instant.now()
+    val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
+    val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
+    val status = PlanStatus.evaluate(summary, elapsed, daysInMonth)
+    val allowance = PlanCalculator.dailyAllowanceKb(summary, elapsed, daysInMonth)
+    val forecast = PlanCalculator.forecastState(summary, elapsed, daysInMonth, now, CN_ZONE)
+    val trend = SnapshotRules.trendWarning(snapshots, allowance)
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(PlanCalculator.statusLabel(status), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    PlanCalculator.usageLine(summary, status),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Text(PlanCalculator.allowanceLine(allowance), style = MaterialTheme.typography.bodyMedium)
+            Text(PlanCalculator.forecastText(forecast), style = MaterialTheme.typography.bodyMedium)
+            Text(PlanCalculator.trendText(trend.level), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
