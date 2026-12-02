@@ -139,7 +139,7 @@ run_alarm() {
   trap 'rm -f "${dump:-}"' RETURN
   if [ "$DRY_RUN" -eq 1 ]; then
     adb_cmd shell dumpsys alarm
-    show_cmd python3 -c "解析 alarm：本包条目数 / when / 最近一条距现在秒数 / 间隔"
+    show_cmd python3 -c "解析 alarm：本包条目数 / when(本地时间) / 最近一条余秒 / 间隔"
     return 0
   fi
   adb_cmd shell dumpsys alarm > "$dump"
@@ -155,20 +155,27 @@ TYPE_BY_CODE = {0: "RTC_WAKEUP", 1: "RTC", 2: "ELAPSED_REALTIME_WAKEUP", 3: "ELA
 entries = []
 
 
+def parse_when(text):
+    """Android 17 用 `origWhen <epoch_ms>`；旧版用 `when=<epoch_ms>`；兜底 `when <n>`。"""
+    for pattern in (r"origWhen[= ](\d{9,})", r"when[= ](\d{9,})", r"whenElapsed[= ](\d{9,})"):
+        match = re.search(pattern, text)
+        if match:
+            value = int(match.group(1))
+            if value > 10 ** 12:      # 毫秒 → 秒
+                value //= 1000
+            return value
+    return None
+
+
 def flush(block):
     if not block:
         return
     text = "\n".join(block)
     if pkg not in text:
         return
-    when = None
-    match = re.search(r"when[= ](\d{9,})", text)
-    if match:
-        when = int(match.group(1))
-        if when > 10 ** 12:          # 新版 dumpsys 的 when 是毫秒
-            when //= 1000
+    when = parse_when(text)
     alarm_type = None
-    match = re.search(r"type[= ](\d)", text)
+    match = re.search(r"\btype[= ](\d)\b", text)
     if match:
         alarm_type = TYPE_BY_CODE.get(int(match.group(1)))
     if alarm_type is None:
@@ -180,6 +187,10 @@ def flush(block):
         if item.strip().startswith("tag="):
             tag = item.strip()
             break
+    if not tag:
+        match = re.search(r"tag=(\S+)", text)
+        if match:
+            tag = match.group(1).rstrip("}")
     entries.append((when, alarm_type, tag))
 
 
@@ -197,18 +208,25 @@ whens = sorted(when for when, _, _ in entries if when)
 print("package:", pkg)
 print("alarm_count:", len(entries))
 if whens:
-    print("earliest_when:", whens[0])
-    print("earliest_in_seconds:", whens[0] - now)
+    earliest = whens[0]
+    print("earliest_when:", earliest)
+    print("earliest_when_local:", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(earliest)))
+    print("earliest_in_seconds:", earliest - now)
     print("when_values:", ",".join(str(value) for value in whens))
     if len(whens) > 1:
         gaps = [whens[index + 1] - whens[index] for index in range(len(whens) - 1)]
         print("gap_seconds:", ",".join(str(gap) for gap in gaps))
 else:
     print("earliest_when: -")
+    print("earliest_when_local: -")
     print("earliest_in_seconds: -")
-print("--- entries (when / type / tag) ---")
+print("--- entries (when_local / epoch / seconds_left / type / tag) ---")
 for when, alarm_type, tag in entries:
-    print("%s\t%s\t%s" % (when or "-", alarm_type or "-", tag or "-"))
+    if when:
+        local = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when))
+        print("%s\t%d\t%d\t%s\t%s" % (local, when, when - now, alarm_type or "-", tag or "-"))
+    else:
+        print("-\t-\t-\t%s\t%s" % (alarm_type or "-", tag or "-"))
 PY_ALARM
 }
 
@@ -218,7 +236,7 @@ run_notify() {
   trap 'rm -f "${dump:-}"' RETURN
   if [ "$DRY_RUN" -eq 1 ]; then
     adb_cmd shell dumpsys notification --noredact
-    show_cmd python3 -c "解析通知：仅活动通知段（不读 records/历史）"
+    show_cmd python3 -c "解析通知：仅活动通知段，且只统计本包 NotificationRecord"
     return 0
   fi
   adb_cmd shell dumpsys notification --noredact > "$dump"
@@ -249,16 +267,32 @@ for line in lines[start + 1:]:
         break
     section.append(line)
 
-hits = [line for line in section if pkg in line]
-print("active_count:", len(hits))
-print("--- 活动通知条目（含标题/通道）---")
-for line in hits[:40]:
-    print(line.rstrip())
-titles = [line.strip() for line in section if "android.title=" in line]
-if titles:
-    print("--- titles ---")
-    for title in titles[:10]:
-        print(re.sub(r"\s+", " ", title))
+# 按 NotificationRecord 分块，只保留本包的块（避免把别的 App 的标题算进来）
+blocks = []
+current = []
+for line in section:
+    if "NotificationRecord(" in line and current:
+        blocks.append(current)
+        current = [line]
+    elif current:
+        current.append(line)
+    elif "NotificationRecord(" in line:
+        current = [line]
+if current:
+    blocks.append(current)
+
+# 只认块首行的 pkg=<包名>；别的 App 的标题/正文里出现我们的包名不算
+mine = [block for block in blocks if ("pkg=" + pkg) in block[0]]
+print("active_count:", len(mine))
+print("--- 活动通知条目（本包）---")
+for block in mine:
+    head = re.sub(r"\s+", " ", block[0]).strip()
+    print(head[:200])
+    for line in block[1:]:
+        if "android.title=" in line:
+            title = re.sub(r"\s+", " ", line).strip()
+            print("    " + title)
+print("--- 段内总块数（含其它 App）:", len(blocks), "---")
 PY_NOTIFY
 }
 
@@ -372,41 +406,48 @@ for line in mine[-20:]:
 }
 
 run_state() {
-  local tmpdir frame
+  local tmpdir listing path name
   tmpdir="$(mktemp -d)"
   trap 'rm -rf "${tmpdir:-}"' RETURN
   if [ "$DRY_RUN" -eq 1 ]; then
-    adb_cmd shell run-as "$PKG" sh -c \
-      'for f in files/datastore/*.preferences_pb; do echo "@@FILE:$f"; cat "$f"; done'
+    show_cmd "$ADB" -s "${SERIAL:-<serial>}" exec-out run-as "$PKG" ls files/datastore
+    show_cmd "$ADB" -s "${SERIAL:-<serial>}" exec-out run-as "$PKG" cat "files/datastore/<name>.preferences_pb"
     show_cmd python3 tools/pb_state.py "<临时目录>"
     echo "  # 注：release 包不可 run-as；需 debug 或 releaseLike 变体"
     return 0
   fi
-  adb_cmd shell run-as "$PKG" sh -c \
-    'for f in files/datastore/*.preferences_pb; do echo "@@FILE:$f"; cat "$f"; done' \
-    > "$tmpdir/frames.bin"
-  python3 -c '
-import os
-import sys
-
-tmpdir = sys.argv[1]
-data = open(os.path.join(tmpdir, "frames.bin"), "rb").read()
-if b"@@FILE:" not in data:
-    sys.exit("run-as 未返回 preferences_pb（应用可能未装 debug/releaseLike，或该包无 DataStore）")
-parts = data.split(b"@@FILE:")
-count = 0
-for part in parts:
-    if not part:
-        continue
-    header, _, body = part.partition(b"\n")
-    name = os.path.basename(header.decode("utf-8", "replace").strip())
-    if not name.endswith(".preferences_pb"):
-        continue
-    with open(os.path.join(tmpdir, name), "wb") as handle:
-        handle.write(body)
-    count += 1
-print("files:", count)
-' "$tmpdir"
+  # exec-out 不经过 pty，二进制不会被 CRLF 破坏；逐个文件 cat，避免 sh -c 引号被 adb 吞掉
+  # ls -1 输出「一行一个文件名」；默认 ls 会多列，名字之间是空格，不能直接当路径
+  listing="$( { "$ADB" -s "$SERIAL" exec-out run-as "$PKG" ls -1 files/datastore 2>/dev/null || true; } )"
+  if [ -z "$listing" ]; then
+    echo "run-as 取不到 files/datastore（应用未装 debug/releaseLike，或该包无 DataStore）" >&2
+    exit 3
+  fi
+  local found=0
+  while IFS= read -r name; do
+    case "$name" in
+      *.preferences_pb) ;;
+      *) continue ;;
+    esac
+    path="files/datastore/$name"
+    if ! "$ADB" -s "$SERIAL" exec-out run-as "$PKG" cat "$path" > "$tmpdir/$name" 2>/dev/null; then
+      echo "读取失败：$path" >&2
+      rm -f "$tmpdir/$name"
+      continue
+    fi
+    # 防御：run-as/cat 的报错文本会走 stdout，不能当 pb 内容
+    if [ ! -s "$tmpdir/$name" ] || [ "$(head -c 4 "$tmpdir/$name")" = "cat:" ]; then
+      echo "跳过（不存在或读取报错）：$path" >&2
+      rm -f "$tmpdir/$name"
+      continue
+    fi
+    found=$((found + 1))
+  done <<< "$listing"
+  if [ "$found" -eq 0 ]; then
+    echo "没有取到任何 preferences_pb 文件" >&2
+    exit 3
+  fi
+  echo "files: $found"
   PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pb_state.py"
   python3 "$PY" "$tmpdir"
 }
