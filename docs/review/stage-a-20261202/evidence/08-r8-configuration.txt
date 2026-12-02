@@ -1,0 +1,916 @@
+# The proguard configuration file for the following section is Android Gradle plugin 9.5.3 (extracted file: <repo>/docs/review/stage-a-20261202/verify/d238df7/android/app/build/intermediates/default_proguard_files/global/proguard-android-optimize.txt-9.5.3)
+# This is a configuration file for ProGuard.
+# http://proguard.sourceforge.net/index.html#manual/usage.html
+#
+# Starting with version 2.2 of the Android plugin for Gradle, this file is distributed together with
+# the plugin and unpacked at build-time. The files in $ANDROID_HOME are no longer maintained and
+# will be ignored by new version of the Android plugin for Gradle.
+
+# Optimizations: If you don't want to optimize, use the proguard-android.txt configuration file
+# instead of this one, which turns off the optimization flags.
+-allowaccessmodification
+
+# Preserve some attributes that may be required for reflection.
+-keepattributes AnnotationDefault,
+                EnclosingMethod,
+                InnerClasses,
+                RuntimeVisibleAnnotations,
+                RuntimeVisibleParameterAnnotations,
+                RuntimeVisibleTypeAnnotations,
+                Signature
+
+-keep public class com.google.vending.licensing.ILicensingService
+-keep public class com.android.vending.licensing.ILicensingService
+-keep public class com.google.android.vending.licensing.ILicensingService
+-dontnote com.android.vending.licensing.ILicensingService
+-dontnote com.google.vending.licensing.ILicensingService
+-dontnote com.google.android.vending.licensing.ILicensingService
+
+# For native methods, see https://www.guardsquare.com/manual/configuration/examples#native
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+# Keep setters in Views so that animations can still work.
+-keepclassmembers public class * extends android.view.View {
+    void set*(***);
+    *** get*();
+}
+
+# We want to keep methods in Activity that could be used in the XML attribute onClick.
+-keepclassmembers class * extends android.app.Activity {
+    public void *(android.view.View);
+}
+
+# For enumeration classes, see https://www.guardsquare.com/manual/configuration/examples#enumerations
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+
+# Preserve annotated Javascript interface methods.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# The support libraries contains references to newer platform versions.
+# Don't warn about those in case this app is linking against an older
+# platform version. We know about them, and they are safe.
+-dontnote android.support.**
+-dontnote androidx.**
+-dontwarn android.support.**
+-dontwarn androidx.**
+
+# Understand the @Keep support annotation.
+-keep class android.support.annotation.Keep
+
+-keep @android.support.annotation.Keep class * {*;}
+
+-keepclasseswithmembers class * {
+    @android.support.annotation.Keep <methods>;
+}
+
+-keepclasseswithmembers class * {
+    @android.support.annotation.Keep <fields>;
+}
+
+-keepclasseswithmembers class * {
+    @android.support.annotation.Keep <init>(...);
+}
+
+# These classes are duplicated between android.jar and org.apache.http.legacy.jar.
+-dontnote org.apache.http.**
+-dontnote android.net.http.**
+
+# These classes are duplicated between android.jar and core-lambda-stubs.jar.
+-dontnote java.lang.invoke.**
+
+# End of content from Android Gradle plugin 9.5.3 (extracted file: <repo>/docs/review/stage-a-20261202/verify/d238df7/android/app/build/intermediates/default_proguard_files/global/proguard-android-optimize.txt-9.5.3)
+# The proguard configuration file for the following section is <repo>/docs/review/stage-a-20261202/verify/d238df7/android/app/proguard-rules.pro
+# kotlinx.serialization：@Serializable 类的合成 serializer 与 Companion 必须保留
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**
+-keepclassmembers class **$$serializer { *; }
+-keepclasseswithmembers class ** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.keke.telecomflow.**$$serializer { *; }
+-keepclassmembers class com.keke.telecomflow.data.model.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# OkHttp / Okio：反射与平台探测
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-keepclassmembers class okhttp3.internal.platform.** { *; }
+
+# Glance / Compose：Glance 通过反射找 AppWidget 入口与 ActionCallback
+-keep class androidx.glance.appwidget.** { *; }
+-keep class com.keke.telecomflow.widget.** { *; }
+-dontwarn androidx.compose.**
+
+# WorkManager：Worker 由类名反射实例化
+-keep class * extends androidx.work.ListenableWorker { <init>(...); }
+-keepnames class com.keke.telecomflow.worker.RefreshWorker
+
+# End of content from <repo>/docs/review/stage-a-20261202/verify/d238df7/android/app/proguard-rules.pro
+# The proguard configuration file for the following section is androidx.glance:glance-appwidget-external-protobuf:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/42646decc0cef1690981fd16b1a241c7/transformed/shrink-rules/lib/META-INF/proguard/androidx-glance-glance-appwidget-external-protobuf.pro)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.glance:glance-appwidget-external-protobuf:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/42646decc0cef1690981fd16b1a241c7/transformed/shrink-rules/lib/META-INF/proguard/androidx-glance-glance-appwidget-external-protobuf.pro)
+# The proguard configuration file for the following section is androidx.glance:glance-appwidget-proto:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b7db9294dae4a765144ed98834957ef0/transformed/shrink-rules/lib/META-INF/proguard/androidx-glance-glance-appwidget-proto.pro)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.glance:glance-appwidget-proto:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b7db9294dae4a765144ed98834957ef0/transformed/shrink-rules/lib/META-INF/proguard/androidx-glance-glance-appwidget-proto.pro)
+# The proguard configuration file for the following section is androidx.glance:glance:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/0e4d4e1f6d2f196c6d59ac22aff7ad41/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.glance:glance:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/0e4d4e1f6d2f196c6d59ac22aff7ad41/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.glance:glance-appwidget:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2d865b1da6709fcfef7551f346bde2b9/transformed/proguard.txt)
+#  Copyright (C) 2021 The Android Open Source Project
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+# libproto uses reflection to deserialize a Proto, which Proguard can't accurately detect.
+# Keep all the class members of any generated messages to ensure we can deserialize properly inside
+# these classes.
+-keepclassmembers class * extends androidx.glance.appwidget.protobuf.GeneratedMessageLite {
+  <fields>;
+}
+-keep public class * extends androidx.glance.appwidget.action.ActionCallback
+
+# End of content from androidx.glance:glance-appwidget:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2d865b1da6709fcfef7551f346bde2b9/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.animation:animation-core-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/1f7e5398c3b4fe2f9ec881f77df9ea97/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+
+# End of content from androidx.compose.animation:animation-core-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/1f7e5398c3b4fe2f9ec881f77df9ea97/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.animation:animation-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/486160b9fb9fd4212ddeb9a4cb719a4c/transformed/proguard.txt)
+-assumevalues class androidx.compose.animation.IsLookaheadAnimationVisualDebuggingEnabledKt {
+    boolean isLookaheadAnimationVisualDebuggingEnabledDefault return false;
+}
+
+-assumenosideeffects class * {
+    static androidx.compose.animation.LookaheadAnimationVisualDebugConfig *(...) return null;
+}
+
+-assumenosideeffects class androidx.compose.animation.LookaheadAnimationVisualDebugHelperKt {
+    public static void LookaheadAnimationVisualDebugging(...);
+}
+
+# End of content from androidx.compose.animation:animation-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/486160b9fb9fd4212ddeb9a4cb719a4c/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.foundation:foundation-layout-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2478e4d0bbf7b14d3fc846b647293265/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+
+# End of content from androidx.compose.foundation:foundation-layout-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2478e4d0bbf7b14d3fc846b647293265/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.foundation:foundation-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/d5360867118eaeb47d52be555307cdcf/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+}
+
+
+# End of content from androidx.compose.foundation:foundation-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/d5360867118eaeb47d52be555307cdcf/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.ui:ui-text-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/ad2c205dfdc8aa0d175cb241c784b943/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+
+# End of content from androidx.compose.ui:ui-text-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/ad2c205dfdc8aa0d175cb241c784b943/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.ui:ui-util-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/93b8676d6a6ab810886878c84b1fc61b/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+
+# End of content from androidx.compose.ui:ui-util-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/93b8676d6a6ab810886878c84b1fc61b/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.ui:ui-unit-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/a21db504891e59f58a0243bea7f183a6/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+
+# End of content from androidx.compose.ui:ui-unit-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/a21db504891e59f58a0243bea7f183a6/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.ui:ui-graphics-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c0b18060c32997d7d92ab049ae04f729/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+}
+-keepclassmembers class androidx.compose.ui.graphics.layer.view.ViewLayerContainer {
+    protected void dispatchGetDisplayList();
+}
+-keepclassmembers class androidx.compose.ui.graphics.layer.view.PlaceholderHardwareCanvas {
+    public int drawRenderNode(...);
+    public boolean isHardwareAccelerated();
+}
+
+# End of content from androidx.compose.ui:ui-graphics-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c0b18060c32997d7d92ab049ae04f729/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.work:work-runtime:2.12.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/47aa9c13e864a51e54411415efa6bdf8/transformed/proguard.txt)
+# Keep ListenableWorker / Worker if not removed during shrinking
+-keepnames class * extends androidx.work.ListenableWorker
+# Keep all constructors on ListenableWorker, Worker if class is kept
+-keepclassmembers public class * extends androidx.work.ListenableWorker {
+    public <init>(...);
+}
+
+# We need to keep WorkerParameters for the ListenableWorker constructor that is used by the
+# default instantiation strategy in WorkerFactory.
+-keep class androidx.work.WorkerParameters
+
+# Keep InputMerger if not removed during shrinking
+-keepnames class * extends androidx.work.InputMerger
+# Keep constructor on InputMerger if class is kept
+-keepclassmembers class * extends androidx.work.InputMerger { void <init>(); }
+
+# End of content from androidx.work:work-runtime:2.12.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/47aa9c13e864a51e54411415efa6bdf8/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.window:window-core-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/e9f8363a81cfbb1c394447834c733b50/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.window:window-core-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/e9f8363a81cfbb1c394447834c733b50/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.window:window:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b97b973e24f969a573b8eeba5e024f74/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A rule that will keep classes that implement SidecarInterface$SidecarCallback if Sidecar seems
+# be used. See b/157286362 and b/165268619 for details.
+# TODO(b/208543178) investigate how to pass header jar to R8 so we don't need this rule
+-if class androidx.window.layout.adapter.sidecar.SidecarCompat {
+  public *** setExtensionCallback(androidx.window.layout.adapter.sidecar.ExtensionInterfaceCompat$ExtensionCallbackInterface);
+}
+-keep class androidx.window.layout.adapter.sidecar.SidecarCompat$TranslatingCallback,
+ androidx.window.layout.adapter.sidecar.DistinctElementSidecarCallback {
+  public *** onDeviceStateChanged(androidx.window.sidecar.SidecarDeviceState);
+  public *** onWindowLayoutChanged(android.os.IBinder, androidx.window.sidecar.SidecarWindowLayoutInfo);
+}
+# Required for window area API reflection guard
+-keep interface androidx.window.area.reflectionguard.* {*;}
+# Required to support kotlin-reflect
+-keep,allowshrinking class androidx.window.layout.adapter.extensions.MulticastConsumer {
+  void accept(androidx.window.extensions.layout.WindowLayoutInfo);
+}
+-keep interface androidx.window.reflection.Consumer2 {
+  public *** accept(***);
+}
+-keep interface androidx.window.reflection.Predicate2 {
+  public *** test(***);
+}
+-keep interface androidx.window.reflection.JFunction2 {
+  public *** apply(***);
+}
+
+# End of content from androidx.window:window:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b97b973e24f969a573b8eeba5e024f74/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.graphics:graphics-path:1.1.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/91a4923b241f99d75eef3eef2dc8eb04/transformed/proguard.txt)
+-keepclasseswithmembers class androidx.graphics.path.** {
+    native <methods>;
+}
+
+# End of content from androidx.graphics:graphics-path:1.1.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/91a4923b241f99d75eef3eef2dc8eb04/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.core:core:1.19.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/16fc7d5bff475f6725f0f63085aa94a3/transformed/proguard.txt)
+# Never inline methods, but allow shrinking and obfuscation.
+-keepclassmembernames,allowobfuscation,allowshrinking class androidx.core.view.ViewCompat$Api* {
+  <methods>;
+}
+-keepclassmembernames,allowobfuscation,allowshrinking class androidx.core.view.WindowInsetsCompat$*Impl* {
+  <methods>;
+}
+-keepclassmembernames,allowobfuscation,allowshrinking class androidx.core.app.NotificationCompat$*$Api*Impl {
+  <methods>;
+}
+-keepclassmembernames,allowobfuscation,allowshrinking class androidx.core.os.UserHandleCompat$Api*Impl {
+  <methods>;
+}
+-keepclassmembernames,allowobfuscation,allowshrinking class androidx.core.widget.EdgeEffectCompat$Api*Impl {
+  <methods>;
+}
+
+# End of content from androidx.core:core:1.19.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/16fc7d5bff475f6725f0f63085aa94a3/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.lifecycle:lifecycle-process:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c7cb1c63dc62861532013f10b0801ea2/transformed/proguard.txt)
+# this rule is need to work properly when app is compiled with api 28, see b/142778206
+-keepclassmembers class * extends androidx.lifecycle.EmptyActivityLifecycleCallbacks { *; }
+
+# End of content from androidx.lifecycle:lifecycle-process:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c7cb1c63dc62861532013f10b0801ea2/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.lifecycle:lifecycle-viewmodel-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/310d8a803ffd4c60f36b12208f3e569c/transformed/proguard.txt)
+-keepclassmembers,allowobfuscation class * extends androidx.lifecycle.ViewModel {
+    <init>();
+}
+
+-keepclassmembers,allowobfuscation class * extends androidx.lifecycle.AndroidViewModel {
+    <init>(android.app.Application);
+}
+
+# End of content from androidx.lifecycle:lifecycle-viewmodel-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/310d8a803ffd4c60f36b12208f3e569c/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.lifecycle:lifecycle-runtime-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/8cc1110c2d0977fd97b352bdae39d27e/transformed/proguard.txt)
+-keepattributes AnnotationDefault,
+                RuntimeVisibleAnnotations,
+                RuntimeVisibleParameterAnnotations,
+                RuntimeVisibleTypeAnnotations
+
+-keepclassmembers enum androidx.lifecycle.Lifecycle$Event {
+    <fields>;
+}
+
+-keep class * implements androidx.lifecycle.GeneratedAdapter {
+    <init>(...);
+}
+
+-keepclassmembers class ** {
+    @androidx.lifecycle.OnLifecycleEvent *;
+}
+
+# The deprecated `android.app.Fragment` creates `Fragment` instances using reflection.
+# See: b/338958225, b/341537875
+-keepclasseswithmembers,allowobfuscation public class androidx.lifecycle.ReportFragment {
+    public <init>();
+}
+
+# this rule is need to work properly when app is compiled with api 28, see b/142778206
+# Also this rule prevents registerIn from being inlined.
+-keepclassmembers class androidx.lifecycle.ReportFragment$LifecycleCallbacks { *; }
+
+# End of content from androidx.lifecycle:lifecycle-runtime-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/8cc1110c2d0977fd97b352bdae39d27e/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/0ae781bf854a1df401b1991fbe4153ae/transformed/proguard.txt)
+-keepclassmembers,allowobfuscation class * extends androidx.lifecycle.ViewModel {
+    <init>(androidx.lifecycle.SavedStateHandle);
+}
+
+-keepclassmembers,allowobfuscation class * extends androidx.lifecycle.AndroidViewModel {
+    <init>(android.app.Application,androidx.lifecycle.SavedStateHandle);
+}
+
+# End of content from androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/0ae781bf854a1df401b1991fbe4153ae/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.savedstate:savedstate-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/9e09bb7392cecdef3ab274ca8a3a69c7/transformed/proguard.txt)
+# Copyright (C) 2019 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+-keepclassmembers,allowobfuscation class * implements androidx.savedstate.SavedStateRegistry$AutoRecreated {
+    <init>();
+}
+
+# End of content from androidx.savedstate:savedstate-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/9e09bb7392cecdef3ab274ca8a3a69c7/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.savedstate:savedstate-compose-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/238742c53ccc4a9335ece9f59c56b663/transformed/proguard.txt)
+# Workaround for https://issuetracker.google.com/issues/346808608
+#
+# `androidx.savedstate.compose.LocalSavedStateRegistryOwner` will reflectively lookup for
+# `androidx.compose.ui.platform.LocalSavedStateRegistryOwner` to ensure backward compatibility
+# when using SavedState >= 1.3 with Compose <= 1.7.
+#
+# We need to keep the getter if the code using this is included.
+#
+# We need to suppress `ShrinkerUnresolvedReference` because the `LocalComposition` is in a
+# different module.
+#
+#noinspection ShrinkerUnresolvedReference
+-if public class androidx.compose.ui.platform.AndroidCompositionLocals_androidKt {
+    public static *** getLocalSavedStateRegistryOwner();
+}
+-keep public class androidx.compose.ui.platform.AndroidCompositionLocals_androidKt {
+    public static *** getLocalSavedStateRegistryOwner();
+}
+
+# End of content from androidx.savedstate:savedstate-compose-android:1.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/238742c53ccc4a9335ece9f59c56b663/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.runtime:runtime-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/5eb414e0823871217695896625b20cf6/transformed/proguard.txt)
+-assumenosideeffects public class androidx.compose.runtime.ComposerKt {
+    void sourceInformation(androidx.compose.runtime.Composer,java.lang.String);
+    void sourceInformationMarkerStart(androidx.compose.runtime.Composer,int,java.lang.String);
+    void sourceInformationMarkerEnd(androidx.compose.runtime.Composer);
+}
+
+# Composer's class initializer doesn't do anything but create an EMPTY object. Marking the
+# initializers as having no side effects can help encourage shrinkers to merge/devirtualize Composer
+# with ComposerImpl.
+-assumenosideeffects public class androidx.compose.runtime.Composer {
+    void <clinit>();
+}
+-assumenosideeffects public class androidx.compose.runtime.ComposerImpl {
+    void <clinit>();
+}
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.runtime.** {
+    # java.lang.Void == methods that return Nothing
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+
+    # For functions generating error messages
+    static java.lang.String exceptionMessage*(...);
+    java.lang.String exceptionMessage*(...);
+
+    static void compose*RuntimeError(...);
+    static java.lang.Void compose*RuntimeError(...);
+}
+
+# Runtime uses this field to enable group key based stack trace collection.
+-assumevalues class androidx.compose.runtime.tooling.ComposeStackTraceMode {
+     private static boolean isMinified return true;
+}
+
+# Prohibit runtime writes to the isLinkBufferComposerEnabled field in release builds
+-assumevalues public class androidx.compose.runtime.ComposeRuntimeFlags {
+    private static boolean isMinified return true;
+}
+
+# End of content from androidx.compose.runtime:runtime-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/5eb414e0823871217695896625b20cf6/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.compose.ui:ui-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2b5986a002ed0da0b57c04f3b7daca05/transformed/proguard.txt)
+# Copyright (C) 2020 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# We supply these as stubs and are able to link to them at runtime
+# because they are hidden public classes in Android. We don't want
+# R8 to complain about them not being there during optimization.
+-dontwarn android.view.RenderNode
+-dontwarn android.view.DisplayListCanvas
+-dontwarn android.view.HardwareCanvas
+
+-keepclassmembers class androidx.compose.ui.platform.ViewLayerContainer {
+    protected void dispatchGetDisplayList();
+}
+
+-keepclassmembers class androidx.compose.ui.platform.AndroidComposeView {
+    android.view.View findViewByAccessibilityIdTraversal(int);
+}
+
+# Users can create Modifier.Node instances that implement multiple Modifier.Node interfaces,
+# so we cannot tell whether two modifier.node instances are of the same type without using
+# reflection to determine the class type. See b/265188224 for more context.
+-keep,allowobfuscation,allowshrinking class * extends androidx.compose.ui.node.ModifierNodeElement
+
+# Keep all the functions created to throw an exception. We don't want these functions to be
+# inlined in any way, which R8 will do by default. The whole point of these functions is to
+# reduce the amount of code generated at the call site.
+-keepclassmembers,allowshrinking,allowobfuscation class androidx.compose.**.* {
+    static void throw*Exception(...);
+    static void throw*ExceptionForNullCheck(...);
+    # For methods returning Nothing
+    static java.lang.Void throw*Exception(...);
+    static java.lang.Void throw*ExceptionForNullCheck(...);
+    # For functions generating error messages
+    static java.lang.String exceptionMessage*(...);
+    java.lang.String exceptionMessage*(...);
+}
+
+# When pointer input modifier nodes are added dynamically and have the same keys (common when
+# developers `Unit` for their keys), we need a way to differentiate them and using a
+# functional interface and comparing classes allows us to do that.
+-keepnames class androidx.compose.ui.input.pointer.PointerInputEventHandler {
+    *;
+}
+
+
+# End of content from androidx.compose.ui:ui-android:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2b5986a002ed0da0b57c04f3b7daca05/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.activity:activity-ktx:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c74a40f6bd1bc18a3d816022f88f54db/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.activity:activity-ktx:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/c74a40f6bd1bc18a3d816022f88f54db/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.activity:activity:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/20e5e9f2133bbb558c5eaf34dd1d2aa9/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.activity:activity:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/20e5e9f2133bbb558c5eaf34dd1d2aa9/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.activity:activity-compose:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/363984f959351a5535c136987784fbed/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.activity:activity-compose:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/363984f959351a5535c136987784fbed/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.datastore:datastore-core-android:1.3.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/facb7541ce65286ba80e9495f89ed26d/transformed/proguard.txt)
+# make sure r8 can remove the fake counter that is only in the code to handle the
+# robolectric tests.
+-assumenosideeffects class androidx.datastore.core.SharedCounter$Factory {
+    private boolean isDalvik() return true;
+}
+
+-keepclasseswithmembernames,includedescriptorclasses class androidx.datastore.core.NativeSharedCounter {
+    native <methods>;
+}
+
+# End of content from androidx.datastore:datastore-core-android:1.3.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/facb7541ce65286ba80e9495f89ed26d/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.datastore:datastore-preferences-core-android:1.3.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2f72351683b081bea9c9191144fbe87a/transformed/proguard.txt)
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+
+# End of content from androidx.datastore:datastore-preferences-core-android:1.3.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2f72351683b081bea9c9191144fbe87a/transformed/proguard.txt)
+# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-common.pro)
+# Keep `Companion` object field of serializable classes.
+# This avoids serializer lookup through `getDeclaredClasses` as done for named companion objects.
+ -keepclassmembers @kotlinx.serialization.Serializable class ** {
+    static ** Companion;
+ }
+
+# Keep names for named companion object from obfuscation
+# Names of a class and of a field are important in lookup of named companion in runtime
+-if @kotlinx.serialization.internal.NamedCompanion class *
+-keepclassmembers class * {
+    static <1> *;
+}
+
+# Keep `serializer()` on companion objects (both default and named) of serializable classes.
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep `INSTANCE.serializer()` of serializable objects.
+-if @kotlinx.serialization.Serializable class ** {
+    public static ** INSTANCE;
+}
+-keepclassmembers class <1> {
+    public static <1> INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# @Serializable and @Polymorphic are used at runtime for polymorphic serialization.
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# Don't print notes about potential mistakes or omissions in the configuration for kotlinx-serialization classes
+# See also https://github.com/Kotlin/kotlinx.serialization/issues/1900
+-dontnote kotlinx.serialization.**
+# Serialization core uses `java.lang.ClassValue` for caching inside these specified classes.
+# If there is no `java.lang.ClassValue` (for example, in Android), then R8/ProGuard will print a warning.
+# However, since in this case they will not be used, we can disable these warnings
+-dontwarn kotlinx.serialization.internal.ClassValueReferences
+
+# disable optimisation for descriptor field because in some versions of ProGuard, optimization generates incorrect bytecode that causes a verification error
+# see https://github.com/Kotlin/kotlinx.serialization/issues/2719
+-keepclassmembers public class **$$serializer {
+    private ** descriptor;
+}
+
+# End of content from org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-common.pro)
+# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-r8.pro)
+# Rule to save runtime annotations on serializable class.
+# If the R8 full mode is used, annotations are removed from classes-files.
+#
+# For the annotation serializer, it is necessary to read the `Serializable` annotation inside the serializer<T>() function - if it is present,
+# then `SealedClassSerializer` is used, if absent, then `PolymorphicSerializer'.
+#
+# When using R8 full mode, all interfaces will be serialized using `PolymorphicSerializer`.
+#
+# see https://github.com/Kotlin/kotlinx.serialization/issues/2050
+
+-if @kotlinx.serialization.Serializable class **
+-keep, allowshrinking, allowoptimization, allowobfuscation, allowaccessmodification class <1>
+
+# Rule to save runtime annotations on named companion class.
+# If the R8 full mode is used, annotations are removed from classes-files.
+-if @kotlinx.serialization.internal.NamedCompanion class *
+-keep, allowshrinking, allowoptimization, allowobfuscation, allowaccessmodification class <1>
+
+# Rule to save INSTANCE field and serializer function for Kotlin serializable objects.
+#
+# R8 full mode works differently if the instance is not explicitly accessed in the code.
+#
+# see https://github.com/Kotlin/kotlinx.serialization/issues/2861
+# see https://issuetracker.google.com/issues/379996140
+
+-keepclassmembers @kotlinx.serialization.Serializable class ** {
+    public static ** INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# End of content from org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-r8.pro)
+# The proguard configuration file for the following section is androidx.core:core-viewtree:1.0.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/1078ddd9856f5984cc92db5b97c6f6a0/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.core:core-viewtree:1.0.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/1078ddd9856f5984cc92db5b97c6f6a0/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.room:room-runtime-android:2.7.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/27b806bf3f1c71eacc26fd155d6edda3/transformed/proguard.txt)
+-keep class * extends androidx.room.RoomDatabase { void <init>(); }
+-dontwarn androidx.room.paging.**
+-dontwarn androidx.lifecycle.LiveData
+
+# End of content from androidx.room:room-runtime-android:2.7.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/27b806bf3f1c71eacc26fd155d6edda3/transformed/proguard.txt)
+# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/ec3e672e5a55ea1905911bb9e484477b/transformed/shrink-rules/lib/META-INF/com.android.tools/r8-from-1.6.0/coroutines.pro)
+# Allow R8 to optimize away the FastServiceLoader.
+# Together with ServiceLoader optimization in R8
+# this results in direct instantiation when loading Dispatchers.Main
+-assumenosideeffects class kotlinx.coroutines.internal.MainDispatcherLoader {
+    boolean FAST_SERVICE_LOADER_ENABLED return false;
+}
+
+-assumenosideeffects class kotlinx.coroutines.internal.FastServiceLoaderKt {
+    boolean ANDROID_DETECTED return true;
+}
+
+# Disable support for "Missing Main Dispatcher", since we always have Android main dispatcher
+-assumenosideeffects class kotlinx.coroutines.internal.MainDispatchersKt {
+    boolean SUPPORT_MISSING return false;
+}
+
+# Statically turn off all debugging facilities and assertions
+-assumenosideeffects class kotlinx.coroutines.DebugKt {
+    boolean getASSERTIONS_ENABLED() return false;
+    boolean getDEBUG() return false;
+    boolean getRECOVER_STACK_TRACES() return false;
+}
+
+# End of content from org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/ec3e672e5a55ea1905911bb9e484477b/transformed/shrink-rules/lib/META-INF/com.android.tools/r8-from-1.6.0/coroutines.pro)
+# The proguard configuration file for the following section is androidx.startup:startup-runtime:1.1.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/d4dd1aee5be471d2d775d19cc25eea10/transformed/proguard.txt)
+# It's important that we preserve initializer names, given they are used in the AndroidManifest.xml.
+-keepnames class * extends androidx.startup.Initializer
+
+# These Proguard rules ensures that ComponentInitializers are are neither shrunk nor obfuscated,
+# and are a part of the primary dex file. This is because they are discovered and instantiated
+# during application startup.
+-keep class * extends androidx.startup.Initializer {
+    # Keep the public no-argument constructor while allowing other methods to be optimized.
+    <init>();
+}
+
+-assumenosideeffects class androidx.startup.StartupLogger { public static <methods>; }
+
+# End of content from androidx.startup:startup-runtime:1.1.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/d4dd1aee5be471d2d775d19cc25eea10/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.tracing:tracing-android:2.0.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/3e01bd33c24f61b9db2012097f1de81a/transformed/proguard.txt)
+# Tracing assertions are meant to be zero cost in release mode.
+-assumenosideeffects class androidx.tracing.ThreadTrack {
+    public void assertThreadIdWhenNotOptimized(...);
+}
+
+# End of content from androidx.tracing:tracing-android:2.0.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/3e01bd33c24f61b9db2012097f1de81a/transformed/proguard.txt)
+# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b8e56904aeb054bda2bc969f1761d70b/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/coroutines.pro)
+# When editing this file, update the following files as well:
+# - META-INF/proguard/coroutines.pro
+# - META-INF/com.android.tools/proguard/coroutines.pro
+
+# Most of volatile fields are updated with AFU and should not be mangled
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+
+# Same story for the standard library's SafeContinuation that also uses AtomicReferenceFieldUpdater
+-keepclassmembers class kotlin.coroutines.SafeContinuation {
+    volatile <fields>;
+}
+
+# These classes are only required by kotlinx.coroutines.debug.AgentPremain, which is only loaded when
+# kotlinx-coroutines-core is used as a Java agent, so these are not needed in contexts where ProGuard is used.
+-dontwarn java.lang.instrument.ClassFileTransformer
+-dontwarn sun.misc.SignalHandler
+-dontwarn java.lang.instrument.Instrumentation
+-dontwarn sun.misc.Signal
+
+# Only used in `kotlinx.coroutines.internal.ExceptionsConstructor`.
+# The case when it is not available is hidden in a `try`-`catch`, as well as a check for Android.
+-dontwarn java.lang.ClassValue
+
+# An annotation used for build tooling, won't be directly accessed.
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
+
+# End of content from org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/b8e56904aeb054bda2bc969f1761d70b/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/coroutines.pro)
+# The proguard configuration file for the following section is androidx.versionedparcelable:versionedparcelable:1.1.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/7f4c3e428db6ef92b3906a0d54848a66/transformed/proguard.txt)
+-keep class * implements androidx.versionedparcelable.VersionedParcelable
+-keep public class android.support.**Parcelizer { *; }
+-keep public class androidx.**Parcelizer { *; }
+-keep public class androidx.versionedparcelable.ParcelImpl
+
+# End of content from androidx.versionedparcelable:versionedparcelable:1.1.1 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/7f4c3e428db6ef92b3906a0d54848a66/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.collection:collection-ktx:1.6.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/45b389eb4093668baff05acaa7b5a861/transformed/shrink-rules/lib/META-INF/proguard/androidx-collection-collection-ktx.pro)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.collection:collection-ktx:1.6.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/45b389eb4093668baff05acaa7b5a861/transformed/shrink-rules/lib/META-INF/proguard/androidx-collection-collection-ktx.pro)
+# The proguard configuration file for the following section is com.squareup.okhttp3:okhttp:4.12.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/149b271ed41c49d8e5421889d9a2ff7e/transformed/shrink-rules/lib/META-INF/proguard/okhttp3.pro)
+# JSR 305 annotations are for embedding nullability information.
+-dontwarn javax.annotation.**
+
+# A resource is loaded with a relative path so the package of this class must be preserved.
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# Animal Sniffer compileOnly dependency to ensure APIs are compatible with older versions of Java.
+-dontwarn org.codehaus.mojo.animal_sniffer.*
+
+# OkHttp platform used only on JVM and when Conscrypt and other security providers are available.
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# End of content from com.squareup.okhttp3:okhttp:4.12.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/149b271ed41c49d8e5421889d9a2ff7e/transformed/shrink-rules/lib/META-INF/proguard/okhttp3.pro)
+# The proguard configuration file for the following section is androidx.sqlite:sqlite-framework-android:2.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/44126e30d97dca8e33659754dcf185d1/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.sqlite:sqlite-framework-android:2.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/44126e30d97dca8e33659754dcf185d1/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.sqlite:sqlite-android:2.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/af731dfd9f3f6616402c377aec1030d9/transformed/proguard.txt)
+# Intentionally empty proguard rules to indicate this library is safe to shrink
+
+# End of content from androidx.sqlite:sqlite-android:2.5.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/af731dfd9f3f6616402c377aec1030d9/transformed/proguard.txt)
+# The proguard configuration file for the following section is androidx.annotation:annotation-jvm:1.10.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/49690bd5c4a2be95bd25dca513412785/transformed/shrink-rules/lib/META-INF/proguard/androidx-annotations.pro)
+-keep,allowobfuscation @interface androidx.annotation.Keep
+-keep @androidx.annotation.Keep class * {*;}
+
+-keepclasseswithmembers class * {
+    @androidx.annotation.Keep <methods>;
+}
+
+-keepclasseswithmembers class * {
+    @androidx.annotation.Keep <fields>;
+}
+
+-keepclasseswithmembers class * {
+    @androidx.annotation.Keep <init>(...);
+}
+
+-keepclassmembers,allowobfuscation class * {
+  @androidx.annotation.DoNotInline <methods>;
+}
+
+# End of content from androidx.annotation:annotation-jvm:1.10.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/49690bd5c4a2be95bd25dca513412785/transformed/shrink-rules/lib/META-INF/proguard/androidx-annotations.pro)
+# The proguard configuration file for the following section is <unknown>
+
+# End of content from <unknown>

@@ -1,0 +1,20 @@
+### 被测配置：AGP 9.5.3 去掉 kotlin-android 插件 + R8 minify（:app:assembleRelease）
+探针：在 d238df7 副本里新增两个 @Serializable data class（含默认值）
+  - data/model/ProbeModel.kt  （命中 proguard-rules.pro 里显式 keep 的包）
+  - data/other/ProbeOther.kt  （不在显式 keep 的包，只被通用规则覆盖）
+并在 MainActivity 里 Json.encodeToString 两者，保证可达。
+
+PROBE_APK_BYTES=3613887
+
+### ProbeModel$$serializer 是否存活
+13
+### ProbeOther$$serializer 是否存活
+13
+
+### deserialize 方法（真正决定反序列化能否工作）
+M d 1	1	46	com.keke.telecomflow.data.model.ProbeModel$$serializer com.keke.telecomflow.data.model.ProbeModel deserialize(kotlinx.serialization.encoding.Decoder)
+M d 1	1	41	com.keke.telecomflow.data.model.ProbeModel$$serializer java.lang.Object deserialize(kotlinx.serialization.encoding.Decoder)
+M d 1	1	46	com.keke.telecomflow.data.other.ProbeOther$$serializer com.keke.telecomflow.data.other.ProbeOther deserialize(kotlinx.serialization.encoding.Decoder)
+M d 1	1	41	com.keke.telecomflow.data.other.ProbeOther$$serializer java.lang.Object deserialize(kotlinx.serialization.encoding.Decoder)
+
+### 结论：两个包里的 serializer 均存活 → 去掉 kotlin-android 插件不影响 serialization keep（规则来自 kotlinx-serialization-core-jvm:1.13.0 自带 consumer rules + 项目通用规则）

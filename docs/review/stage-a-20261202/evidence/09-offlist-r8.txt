@@ -1,0 +1,55 @@
+### A) compileSdkMinor 反向对照（把 compileSdkMinor = 2 从副本里删掉，其余不变）
+副本：docs/review/stage-a-20261202/verify/exp-nominor（git archive d238df7 + 删一行）
+   > 6 issues were found when checking AAR metadata:
+       1.  Dependency 'androidx.compose.animation:animation-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+       2.  Dependency 'androidx.compose.foundation:foundation-layout-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+       3.  Dependency 'androidx.compose.ui:ui-tooling-data-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+       4.  Dependency 'androidx.compose.ui:ui-tooling-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+       5.  Dependency 'androidx.compose.foundation:foundation-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+       6.  Dependency 'androidx.compose.ui:ui-android:1.13.0' requires libraries and applications that
+           :app is currently compiled against android-37.0.
+           Recommended action: Update this project to use a newer compileSdk
+BUILD FAILED in 639ms
+NOMINOR_EXIT=1
+
+### B) releaseLike：debuggable + minify 共存时 AGP 9 的行为（构建期告警原文）
+> Configure project :app
+WARNING: BuildType 'releaseLike' is both debuggable and has 'isMinifyEnabled' set to true.
+All code optimizations and obfuscation are disabled for debuggable builds.
+Add android.sync.suppressAgpWarnings=DEBUGGABLE_AND_MINIFIED_ENABLED to the gradle.properties file to suppress this warning.
+
+
+### C) R8 实际加载的 serialization keep 规则来源（库自带 consumer rules）
+689:# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-common.pro)
+737:# End of content from org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-common.pro)
+738:# The proguard configuration file for the following section is org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/123e8bee4aee80b78334794045854315/transformed/shrink-rules/lib/META-INF/com.android.tools/r8/kotlinx-serialization-r8.pro)
+764:-keepclassmembers @kotlinx.serialization.Serializable class ** {
+
+### D) R8 实际加载的 Glance keep 规则来源
+137:# The proguard configuration file for the following section is androidx.glance:glance-appwidget:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2d865b1da6709fcfef7551f346bde2b9/transformed/proguard.txt)
+160:# End of content from androidx.glance:glance-appwidget:1.2.0 (extracted file: $ANDROID_TOOLCHAIN_HOME/gradle/caches/9.8.0/transforms/2d865b1da6709fcfef7551f346bde2b9/transformed/proguard.txt)
+158:-keep public class * extends androidx.glance.appwidget.action.ActionCallback
+
+### E) 项目自身 keep 规则确实进入 R8 配置
+# kotlinx.serialization：@Serializable 类的合成 serializer 与 Companion 必须保留
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**
+-keepclassmembers class **$$serializer { *; }
+-keepclasseswithmembers class ** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.keke.telecomflow.**$$serializer { *; }
+-keepclassmembers class com.keke.telecomflow.data.model.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}

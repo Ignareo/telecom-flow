@@ -1,0 +1,76 @@
+DOC_MISSING android/gradle/libs.versions.toml
+IDENTICAL android/settings.gradle.kts
+DOC_MISSING android/build.gradle.kts
+DIFF android/app/build.gradle.kts
+  --- IMPLEMENTATION.md:android/app/build.gradle.kts
+  +++ android/app/build.gradle.kts
+  @@ -11,3 +11,3 @@
+       compileSdk = 37
+  -    compileSdkMinor = 2      // compose 1.13 / lifecycle 2.11 / core-ktx 1.19 的 aar-metadata 要求 minCompileSdk 37.1+
+  +    compileSdkMinor = 2   // 被测依赖（compose 1.13 / lifecycle 2.11 / core-ktx 1.19）要求 minCompileSdk 37.1+
+   
+IDENTICAL android/gradle.properties
+IDENTICAL android/app/proguard-rules.pro
+DOC_MISSING .gitignore
+DIFF android/app/src/main/AndroidManifest.xml
+  --- IMPLEMENTATION.md:android/app/src/main/AndroidManifest.xml
+  +++ android/app/src/main/AndroidManifest.xml
+  @@ -31,51 +31,3 @@
+   
+  -        <!-- 主通道：alarm 到点 → 过闸门 + enqueue + 无条件重排（§5.3） -->
+  -        <receiver
+  -            android:name=".alarm.AlarmReceiver"
+  -            android:exported="false">
+  -            <intent-filter>
+  -                <action android:name="com.keke.telecomflow.action.REFRESH_ALARM" />
+  -            </intent-filter>
+  -        </receiver>
+  -
+  -        <!-- 开机 / 安装替换：重建 alarm + periodic，再 enqueue 一次 BOOT 刷新（§5.3） -->
+  -        <receiver
+  -            android:name=".alarm.BootReceiver"
+  -            android:exported="true">
+  -            <intent-filter>
+  -                <action android:name="android.intent.action.BOOT_COMPLETED" />
+  -                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+  -                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+  -            </intent-filter>
+  -        </receiver>
+  -
+  -        <!-- 通知「刷新」action 与小组件刷新键：不启动 App，直接 MANUAL 入队（§6.5 / §6.6） -->
+  -        <receiver
+  -            android:name=".alarm.ManualRefreshReceiver"
+  -            android:exported="false">
+  -            <intent-filter>
+  -                <action android:name="com.keke.telecomflow.action.MANUAL_REFRESH" />
+  -            </intent-filter>
+  -        </receiver>
+  -
+  -        <!-- 精确闹钟授权变化：重排下次 alarm（§7.7） -->
+  -        <receiver
+  -            android:name=".alarm.ExactAlarmPermissionReceiver"
+  -            android:exported="false">
+  -            <intent-filter>
+  -                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+  -            </intent-filter>
+  -        </receiver>
+  -
+  -        <receiver
+  -            android:name=".widget.FlowWidgetReceiver"
+  -            android:exported="true"
+  -            android:label="@string/widget_label">
+  -            <intent-filter>
+  -                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+  -            </intent-filter>
+  -            <meta-data
+  -                android:name="android.appwidget.provider"
+  -                android:resource="@xml/flow_widget_info" />
+  -        </receiver>
+  +        <!-- M1 起按 §1.5 追加 alarm / widget 组件；本阶段 manifest 只声明已存在的类 -->
+   
+DOC_MISSING android/app/src/main/java/com/keke/telecomflow/core/Consts.kt
+DOC_MISSING android/app/src/main/java/com/keke/telecomflow/core/TimeUtil.kt
+DOC_MISSING android/app/src/main/java/com/keke/telecomflow/core/AppClock.kt
+DOC_MISSING android/app/src/main/java/com/keke/telecomflow/core/NetworkState.kt
+DOC_MISSING android/app/src/main/java/com/keke/telecomflow/net/RequestBuilder.kt
+SUMMARY diff_or_missing=10 targets=13

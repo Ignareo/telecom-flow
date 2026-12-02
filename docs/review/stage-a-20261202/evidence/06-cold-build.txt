@@ -1,0 +1,15 @@
+### 冷构建（--rerun-tasks，排除 build cache 命中带来的假绿）
+> Task :app:mergeProjectDexDebug
+> Task :app:mergeExtDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 5s
+38 actionable tasks: 38 executed
+COLD_ASSEMBLE_EXIT=0
+
+### 冷构建后 APK
+-rw-r--r--@ 1 keke  staff  40341701 Dec  2 20:45 docs/review/stage-a-20261202/verify/d238df7/android/app/build/outputs/apk/debug/app-debug.apk
+BYTES=40341701
+3222d7f293dbe09081f9643ee1675f483bf65a74cc2b6cfbc9e2ebdc008b41ec  docs/review/stage-a-20261202/verify/d238df7/android/app/build/outputs/apk/debug/app-debug.apk
