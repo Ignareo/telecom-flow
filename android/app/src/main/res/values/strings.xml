@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">电信流量助手</string>
+    <string name="widget_label">流量卡片</string>
+    <string name="widget_description">桌面显示剩余通用流量与末次更新时间</string>
+</resources>

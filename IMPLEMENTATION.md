@@ -41,18 +41,22 @@
 
 | 项 | 本机状态 | 施工动作 |
 |---|---|---|
+工具链唯一入口：`$ANDROID_TOOLCHAIN_HOME`（SDK / JDK / Gradle 缓存 / 工程缓存全在里面）。
+
+| 项 | 本机状态 | 施工动作 |
+|---|---|---|
 | 架构 / OS | macOS arm64 | — |
-| JDK | 17.0.19（Microsoft OpenJDK） | 直接用；`android/` 下所有 Gradle 命令都要求 `java -version` 为 17 |
-| Android SDK 根 | `~/Library/Android/sdk` | `android/local.properties` 写 `sdk.dir`（该文件进 `.gitignore`） |
-| `platforms` | 只有 **android-23 / android-35**，**缺 android-37** | M0 第一条命令必须装：`~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"`，装完 `ls ~/Library/Android/sdk/platforms` 必须出现 `android-37` |
+| JDK | **OpenJDK 21**（`$ANDROID_TOOLCHAIN_HOME/jdk/current`），由 `env.sh` 钉好 | 不要用系统 JDK 17；每次开 shell 先 `source $ANDROID_TOOLCHAIN_HOME/env.sh` |
+| Android SDK 根 | `$ANDROID_TOOLCHAIN_HOME/sdk`（`ANDROID_HOME` / `ANDROID_SDK_ROOT`） | `android/local.properties` 写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（该文件进 `.gitignore`，新机器上重写一次即可） |
+| `platforms` | `android-37.2`（真实目录）、`android-37 -> android-37.0`、`android-36 -> android-37.2`、`android-35` | 无需再装；`:app` 用 `compileSdk = 37` + `compileSdkMinor = 2` 解析到 android-37.2 |
 | `build-tools` | 34.0.0 / 35.0.0 / 36.0.0 / **37.0.0** | 已满足，无需安装 |
 | `platform-tools` | 37.0.1（`adb`） | 真机取证用 |
-| Gradle | **本机无 `gradle` 命令** | 用 `~/.gradle/wrapper/dists/gradle-8.14.3-bin/*/gradle-8.14.3/bin/gradle` 生成 wrapper（命令见 §1.8） |
-| Gradle 发行版缓存 | `gradle-8.7-bin` / `gradle-8.14.3-bin` / `gradle-9.8.0-bin` | 默认 8.14.3；若 AGP 要求更高版本，切 9.8.0（§11 风险 2） |
+| Gradle | 本机无 `gradle` 命令；wrapper 钉 **9.8.0**，发行版与缓存都在 `$GRADLE_USER_HOME`（toolchain/gradle） | 构建一律走 `$ANDROID_TOOLCHAIN_HOME/gw <工程目录> <task>`，它自己 source `env.sh` 并把 `--project-cache-dir` 落到 `toolchain/project-cache/telecom-flow` |
+| 工程缓存 | `toolchain/project-cache/telecom-flow` | 构建产物仍在工程内 `android/app/build/`，只有缓存与依赖落 toolchain |
 | Android Studio | 未安装 | 全部用命令行 + `adb`；不用 IDE 向导 |
 | Python | 3.9.6 | `tools/*.py` **禁用 3.10+ 语法**（无 `match`、无 `X \| None` 注解、无 `tomllib`） |
-| 设备 | 当前 `adb devices` 无设备 | M0 前接真机并开 USB 调试；`adb devices` 出现 `device` 才算环境就绪 |
-| Git | 仓库零提交、无 `.gitignore` | 首次提交前先落 §1.7 的 `.gitignore` |
+| 设备 | vivo `V2609A`（`10AG960U320021M`），Android 17 / SDK 37 / 1260×2750@560 | M0 已实测落盘 `tools/fixtures/device-baseline.txt`；`env.sh` 里的 `ANDROID_SERIAL=ad0bde19` 是旧机，本工程 `adb` 命令一律显式 `-s 10AG960U320021M` |
+| Git | 仓库已初始化并落 §1.7 的 `.gitignore` | 提交前按 `AGENTS.md` 三条自检 |
 
 ### 1.2 仓库与模块结构
 
@@ -93,20 +97,23 @@ telecom-flow/
             └── androidTest/java/com/keke/telecomflow/ # 9.2 instrumentation
 ```
 
-### 1.3 版本与依赖占位符（唯一出处，M0 实测回填）
+### 1.3 版本与依赖（唯一出处，M0 已实测写死）
 
-全文只有下表 8 个占位符，全部集中在 `android/gradle/libs.versions.toml` 的 `[versions]`。回填规则：M0 第一次 `:app:assembleDebug` 时按报错与官方兼容表写死，回填后本文档与 toml 同步更新，占位符不再出现在代码里。
+版本号唯一出处是 `android/gradle/libs.versions.toml` 的 `[versions]`，下表是它的实测依据与固定值；改版本只改 toml，再回填本节。
 
-| 占位符 | 覆盖 artifact | 最低兼容约束（写死前必须满足） | 回填时机 |
+| catalog 键 | 固定版本 | 覆盖 artifact | 定版依据（M0 实测） |
 |---|---|---|---|
-| `[AGP_VERSION]` | `com.android.application` | 必须支持 `compileSdk = 37`；与 Gradle 8.14.3 兼容的 AGP 8.14.x 优先；若报「compileSdk 37 requires AGP ≥ X」，升到该 AGP 并把 Gradle 切 9.8.0 | M0 |
-| `[KOTLIN_VERSION]` | `org.jetbrains.kotlin.android`、`org.jetbrains.kotlin.plugin.compose`、`org.jetbrains.kotlin.plugin.serialization` | ≥ 2.0（Compose 编译器随 Kotlin 发布，不再用 `composeOptions.kotlinCompilerExtensionVersion`）；三插件必须同一版本 | M0 |
-| `[SERIALIZATION_VERSION]` | `org.jetbrains.kotlinx:kotlinx-serialization-json` | 落在 `[KOTLIN_VERSION]` 官方兼容表内（Kotlin 2.x ↔ serialization 1.7+） | M0 |
-| `[COMPOSE_BOM_VERSION]` | `androidx.compose:compose-bom` | 至少提供 `material3` 稳定版与 `ui` 支持 `compileSdk 37` | M0 |
-| `[ANDROIDX_VERSION]` | `androidx.activity:activity-compose`、`androidx.lifecycle:lifecycle-runtime-compose` | activity ≥ 1.9、lifecycle ≥ 2.8；回填时两项各取稳定版（可写成两个不同版本号，catalog 里加 `activity` / `lifecycle` 两个 version 项即可） | M0 |
-| `[GLANCE_VERSION]` | `androidx.glance:glance-appwidget` | ≥ 1.0（`GlanceAppWidget` / `ActionCallback` / `actionRunCallback`）；与 `[COMPOSE_BOM_VERSION]` 的 runtime 同批 | M0 |
-| `[WORKMANAGER_VERSION]` | `androidx.work:work-runtime-ktx` | ≥ 2.8（`Duration` 周期构造、`ExistingWorkPolicy.APPEND_OR_REPLACE`、`ExistingPeriodicWorkPolicy.UPDATE`） | M0 |
-| `[DATASTORE_VERSION]` | `androidx.datastore:datastore-preferences`、`:datastore-preferences-core`（仅 test） | ≥ 1.1（`preferencesDataStore` 委托、`DataStore.edit` 事务） | M0 |
+| `agp` | `9.5.3` | `com.android.application` | 依赖侧强制下限：`androidx.compose.ui:ui-android:1.13.0`、`material3:1.5.0`、`androidx.core:core-ktx:1.19.0`、`lifecycle-runtime-compose:2.11.1` 的 aar-metadata 要求 **AGP ≥ 9.1.0**，AGP 8.13.2 实测在该检查处失败；8.14.x 不存在（8.x 最后一条是 8.13.2）。AGP 9.5.3 需 Gradle 9.8.0 |
+| `kotlin` | `2.5.0` | `org.jetbrains.kotlin.plugin.compose`、`org.jetbrains.kotlin.plugin.serialization` | AGP 9 内置 Kotlin（`org.jetbrains.kotlin.android` 已不能再应用，捆上即报「no longer required since AGP 9.0」），因此只剩两个编译器子插件需要版本，且必须同版本 |
+| `serialization` | `1.13.0` | `org.jetbrains.kotlinx:kotlinx-serialization-json` | Kotlin 2.5.0 兼容线的最新稳定版 |
+| `composeBom` | `2026.11.01` | `androidx.compose:compose-bom` | 提供 compose `ui`/`foundation` 1.13.0 与 `material3` 1.5.0 稳定版 |
+| `androidx` | `1.13.0` | `androidx.activity:activity-compose` | activity ≥ 1.9 约束内的最新稳定版 |
+| `lifecycle` | `2.11.1` | `androidx.lifecycle:lifecycle-runtime-compose` | lifecycle ≥ 2.8 约束内的最新稳定版（与 activity 不同版本号，故单独一个 version 项） |
+| `glance` | `1.2.0` | `androidx.glance:glance-appwidget` | ≥ 1.0 约束内的最新稳定版，与 compose 1.13.0 runtime 同批 |
+| `work` | `2.12.0` | `androidx.work:work-runtime-ktx` | ≥ 2.8 约束内的最新稳定版（`APPEND_OR_REPLACE` / `UPDATE` 均在） |
+| `datastore` | `1.3.0` | `androidx.datastore:datastore-preferences`、`:datastore-preferences-core`（仅 test） | ≥ 1.1 约束内的最新稳定版 |
+
+**编译 SDK 口径**：`compileSdk = 37` 保持 PLAN 口径不变；上述依赖要求 `minCompileSdk 37.1+`，因此 `:app` 额外写 `compileSdkMinor = 2`，解析到 `platforms/android-37.2`（toolchain 内真实目录）。若将来要回到 `37.0`，必须同步降级 compose BOM / lifecycle / core-ktx 到「要求 ≤ 37.0」的那一档。
 
 固定不占位的版本（已确认为真实稳定线，M0 不再改）：`okhttp = 4.12.0`（4.x 收官版，Kotlin 2.x 兼容）、`junit = 4.13.2`、`androidx.test:runner = 1.6.2`、`androidx.test.ext:junit = 1.2.1`。
 
@@ -116,14 +123,15 @@ telecom-flow/
 
 ```toml
 [versions]
-agp = "[AGP_VERSION]"
-kotlin = "[KOTLIN_VERSION]"
-serialization = "[SERIALIZATION_VERSION]"
-composeBom = "[COMPOSE_BOM_VERSION]"
-androidx = "[ANDROIDX_VERSION]"
-glance = "[GLANCE_VERSION]"
-work = "[WORKMANAGER_VERSION]"
-datastore = "[DATASTORE_VERSION]"
+agp = "9.5.3"
+kotlin = "2.5.0"
+serialization = "1.13.0"
+composeBom = "2026.11.01"
+androidx = "1.13.0"
+lifecycle = "2.11.1"
+glance = "1.2.0"
+work = "2.12.0"
+datastore = "1.3.0"
 
 okhttp = "4.12.0"
 junit = "4.13.2"
@@ -140,7 +148,7 @@ compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx" }
-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx" }
+lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 
 glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
@@ -191,11 +199,12 @@ include(":app")
 ```kotlin
 plugins {
     alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
 ```
+
+AGP 9 起 Kotlin 支持内置（`org.jetbrains.kotlin.android` 一旦应用即报「no longer required since AGP 9.0」），因此插件表只有 `com.android.application` + 两个编译器子插件。
 
 **`android/app/build.gradle.kts`**
 
@@ -204,7 +213,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -212,6 +220,7 @@ plugins {
 android {
     namespace = "com.keke.telecomflow"
     compileSdk = 37
+    compileSdkMinor = 2      // compose 1.13 / lifecycle 2.11 / core-ktx 1.19 的 aar-metadata 要求 minCompileSdk 37.1+
 
     defaultConfig {
         applicationId = "com.keke.telecomflow"
@@ -500,13 +509,12 @@ org.gradle.configuration-cache=false
 
 android.useAndroidX=true
 android.nonTransitiveRClass=true
-android.defaults.buildfeatures.buildconfig=false
 
 kotlin.code.style=official
 kotlin.incremental=true
 ```
 
-`android.defaults.buildfeatures.buildconfig=false` 是刻意的：`BuildConfig` 只由 `app` 模块显式开启（§1.5），避免库模块默认生成、缩小体积。`configuration-cache=false` 避免 AGP 与 Glance 插件的缓存不兼容问题（M0 若确认可用再开）。
+`BuildConfig` 只由 `app` 模块显式开启（§1.5）。AGP 9 已移除 `android.defaults.buildfeatures.buildconfig` 且默认即 `false`，故不再写该行（写了只会在每次构建时打废弃警告）。`configuration-cache=false` 避免 AGP 与 Glance 插件的缓存不兼容问题（M0 若确认可用再开）。
 
 **`android/app/proguard-rules.pro`**
 
@@ -550,6 +558,7 @@ R8 裁剪 `kotlinx.serialization` 是本项目最常见的体积门禁崩溃点�
 # 构建产物
 build/
 .gradle/
+.kotlin/
 *.apk
 *.aab
 *.ap_
@@ -582,36 +591,42 @@ logcat*.txt
 ### 1.8 首构建自检命令与期望
 
 ```bash
-# 1) 装缺失的平台（本机只有 android-23 / android-35）
-~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"
+# 0) 唯一入口：source 一次，钉好 JAVA_HOME(21) / ANDROID_HOME(toolchain/sdk) / GRADLE_USER_HOME(toolchain/gradle)
+source $ANDROID_TOOLCHAIN_HOME/env.sh
+echo "$ANDROID_HOME $JAVA_HOME $GRADLE_USER_HOME"      # 三个都必须指向 android-toolchain
 
-# 2) 本地无 gradle 命令 → 用已缓存的发行版生成 wrapper
-GRADLE_BIN=$(ls -d ~/.gradle/wrapper/dists/gradle-8.14.3-bin/*/gradle-8.14.3/bin/gradle | head -1)
-"$GRADLE_BIN" --version                     # 期望 Gradle 8.14.3 / JVM 17
-cd android
-"$GRADLE_BIN" wrapper --gradle-version 8.14.3 --distribution-type bin
-echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+# 1) 平台：toolchain 已有 android-37.2（真实目录）与 android-37 软链，无需再装
+ls "$ANDROID_HOME/platforms"
 
-# 3) 首构建
-./gradlew :app:assembleDebug
+# 2) wrapper 已入库（gradle-wrapper.properties 钉 9.8.0），发行版在 toolchain/gradle 缓存里
+grep distributionUrl android/gradle/wrapper/gradle-wrapper.properties
 
-# 4) 装机（真机已连接）
-adb devices                                  # 期望出现 device
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+# 3) 首构建（gw = 统一入口，自带 --project-cache-dir toolchain/project-cache/<basename>）
+$ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:assembleDebug
+
+# 4) M0 两个时间单测
+$ANDROID_TOOLCHAIN_HOME/gw <repo>/android \
+  :app:testDebugUnitTest --tests "com.keke.telecomflow.core.ShiftTest" --tests "com.keke.telecomflow.core.TimestampTest"
+
+# 5) 装机（真机 vivo V2609A / Android 17，env.sh 里的 ANDROID_SERIAL 是旧机，必须显式 -s）
+adb devices -l                                            # 期望 10AG960U320021M device
+adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
+
+不要用工程内 `./gradlew` 直连、不要把 `~/.gradle` / `~/Library/Android/sdk` / 系统 JDK 当入口：`gw` 已把 SDK、JDK、依赖与工程缓存统一收进 `android-toolchain`。构建产物仍落在工程内 `android/app/build/`。
 
 失败模式与排查顺序（从上到下逐条排除）：
 
 | 报错关键字 | 原因 | 处理 |
 |---|---|---|
-| `Failed to find target with hash string 'android-37'` | 平台未安装（本机现状） | 执行上面第 1 步；必要时 `yes \| sdkmanager --licenses` |
-| `SDK location not found` | 缺 `local.properties` | 写 `sdk.dir`（§1.1） |
-| `Android Gradle plugin requires Java 11/17` 或 `Unsupported class file major version` | 用了非 17 的 JDK | `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` |
-| `compileSdk 37 requires AGP ...` / `requires Android Gradle plugin version X` | AGP 太旧 | 提升 `[AGP_VERSION]`；若要到 AGP 9.x，同步把 wrapper 切 `gradle-9.8.0-bin` |
-| `Could not find androidx.glance:glance-appwidget` | 占位符回填错或仓库未命中 | 先确认 `google()` 在 `settings.gradle.kts` 内；核对 `[GLANCE_VERSION]` 是否为已发布稳定版 |
-| `Unresolved reference: actionRunCallback` / `ActionCallback` | Glance 版本低于 1.0 或跨大版本 API 改名 | 回填到 `[GLANCE_VERSION]` 约束允许的最新的稳定线 |
-| `Permission denied` / `gradlew: command not found` | wrapper 未生成 | 重跑第 2 步 |
-| `./gradlew` 卡在下载 | 无网络或代理 | 已缓存 `gradle-8.14.3-bin`，可 `--offline` 先验配置 |
+| `Failed to find target with hash string 'android-37'` | 平台目录不在 `$ANDROID_HOME/platforms` | 第 1 步核对；本机已有 `android-37.2` + `android-37 -> android-37.0` 软链 |
+| `SDK location not found` | `local.properties` 缺失或 `sdk.dir` 指错 | 写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（§1.1，该文件不入库） |
+| `requires Java ...` / `Unsupported class file major version` | 没 source `env.sh`，用了系统 JDK 17 | `source $ANDROID_TOOLCHAIN_HOME/env.sh` 后用 `gw` 构建（JDK 21） |
+| `compileSdk 37 requires AGP ...` / `requires Android Gradle plugin version X` | AGP 太旧 | 提升 `agp`（catalog 键，当前 9.5.3）；AGP 9.x 必须配 Gradle 9.8.0 |
+| `Could not find androidx.glance:glance-appwidget` | catalog 版本写错或仓库未命中 | 先确认 `google()` 在 `settings.gradle.kts` 内；核对 `glance` 版本是否为已发布稳定版 |
+| `Unresolved reference: actionRunCallback` / `ActionCallback` | Glance 版本低于 1.0 或跨大版本 API 改名 | 升到 `glance` 约束允许的最新的稳定线 |
+| `Permission denied` / `gradlew: command not found` | wrapper 丢失或不可执行 | 重新生成 wrapper（`gradle wrapper --gradle-version 9.8.0 --distribution-type bin`），gw 用 `sh ./gradlew` 调用，不依赖可执行位 |
+| 构建卡在下载 | 无网络或代理 | `gradle-9.8.0-bin` 已在 `$GRADLE_USER_HOME/wrapper/dists` 缓存，可先加 `--offline` 验证配置 |
 
 首构建通过判据：`app/build/outputs/apk/debug/app-debug.apk` 存在，`adb install -r` 成功，冷启动进首页不崩。
 
@@ -4198,7 +4213,7 @@ M1 起每条修复追加一行（症状 / 断言 / 守卫条件 / 关联任务�
 
 | 阶段 | 任务 | 产出文件 | 命令 | DoD（可断言） | 证据路径 |
 |---|---|---|---|---|---|
-| M0 | 环境前置（装 `android-37`、接真机）、`get_token.py` spike、真实响应落 fixtures、字段表、`ShiftTest`/`TimestampTest`、`pb_state.py` | `tools/get_token.py`、`tools/fixtures/*.json`、`tools/pb_state.py`、`test/.../ShiftTest.kt`、`test/.../TimestampTest.kt` | `~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"`；`python3 tools/get_token.py`；`cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.core.ShiftTest"` | `platforms/android-37` 存在；`adb devices` 有 `device`；`token_v2.json` 生成且 `chmod 600`；`ShiftTest`/`TimestampTest` 全绿；字段表包含短信节点结论 | `tools/fixtures/qryImportantData.sample.json`、`tools/token_v2.json`（不入库）、测试报告 `android/app/build/reports/tests/testDebugUnitTest/` |
+| M0 | 环境前置（装 `android-37`、接真机）、`get_token.py` spike、真实响应落 fixtures、字段表、`ShiftTest`/`TimestampTest`、`pb_state.py` | `tools/get_token.py`、`tools/fixtures/*.json`、`tools/pb_state.py`、`test/.../ShiftTest.kt`、`test/.../TimestampTest.kt` | `source $ANDROID_TOOLCHAIN_HOME/env.sh`；`python3 tools/get_token.py`；`$ANDROID_TOOLCHAIN_HOME/gw android :app:testDebugUnitTest --tests "com.keke.telecomflow.core.ShiftTest"` | `$ANDROID_HOME/platforms` 含 `android-37`；`adb devices` 有 `device`；`token_v2.json` 生成且 `chmod 600`；`ShiftTest`/`TimestampTest` 全绿；字段表包含短信节点结论 | `tools/fixtures/qryImportantData.sample.json`、`tools/token_v2.json`（不入库）、测试报告 `android/app/build/reports/tests/testDebugUnitTest/` |
 | M1 | App 骨架、手动粘贴导入（唯一路径）、`AuthCredential` 有效值解析 + `importId`、单次查询渲染 | `TelecomFlowApp.kt`、`AppGraph.kt`、`MainActivity.kt`、`data/*`、`net/*`、`ui/HomeScreen.kt`、`ui/ImportScreen.kt` | `cd android && ./gradlew :app:assembleDebug && adb install -r app/build/outputs/apk/debug/app-debug.apk` | 首页数字与电信小程序完全一致；同一 JSON 可重复导入；无效 payload 不覆盖旧凭据（N8）；两条启动恢复单测通过 | `adb shell run-as com.keke.telecomflow cat files/datastore/auth.preferences_pb`、`schedule.preferences_pb` |
 | M2 | 调度链（`AlarmScheduler` + `AlarmReceiver` + `RefreshWorker` + `RefreshGate` + `ScheduleState`）、静默期、常驻通知、手动刷新、精确闹钟回落、`X201` 重导入、流量包明细 | `alarm/*`、`worker/*`、`notify/OngoingNotifier.kt`、`res/values/strings.xml` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.AlarmChainTest` | 触发链无重复无断链（N9）；00:00–07:00 零出网（N1）；通知关后调度照常（N2）；`X201` 只提示一次（N4）；离线状态不变（N3）；精确闹钟撤销不破链（S13） | `dumpsys alarm`、`dumpsys notification --noredact`、`schedule.preferences_pb` |
 | M3 | Glance 小组件 2×1 / 4×1，主体/刷新键双热区 | `widget/FlowWidget.kt`、`widget/FlowWidgetReceiver.kt`、`widget/WidgetRefreshCallback.kt`、`res/xml/flow_widget_info.xml`、`res/drawable/ic_refresh.xml` | `cd android && ./gradlew :app:assembleDebug` | 卡片与缓存同步；断网保留上次值；刷新键不打开 App（`dumpsys activity activities` 无新启动） | 桌面截图 + `dumpsys appwidget` |
@@ -4224,7 +4239,7 @@ M0 细则（其余阶段按上表执行）：
 | 1 | `platforms;android-37` 缺失 | `Failed to find target with hash string 'android-37'` | M0 第一条命令安装；装不上则暂用 `compileSdk 35` 做 M1 编译验证，但**不得**当成验收（`targetSdk` 必须 37） |
 | 2 | AGP 与 Gradle 版本不兼容 | `compileSdk 37 requires AGP ≥ X` / `Unsupported Gradle version` | 优先 AGP 8.14.x + Gradle 8.14.3；被要求升级则 AGP 9.x + `~/.gradle/wrapper/dists/gradle-9.8.0-bin` |
 | 3 | R8 裁剪 `kotlinx.serialization` | release/releaseLike 启动时 `SerializationException` / `serializer not found` | 按 §1.6 的 keep 规则补；用 `releaseLike` 复现（可 `run-as`），不靠 release 猜 |
-| 4 | Glance 与 Compose 版本冲突 | `Duplicate class` / `NoSuchMethodError: provideContent` | 把 `[GLANCE_VERSION]` 退到与 `[COMPOSE_BOM_VERSION]` 同批发布的稳定版；必要时把小组件整体降级为 `RemoteViews` 版本（只改 `widget/`，不动调度层） |
+| 4 | Glance 与 Compose 版本冲突 | `Duplicate class` / `NoSuchMethodError: provideContent` | 把 `glance` 退到与 `composeBom` 同批发布的稳定版；必要时把小组件整体降级为 `RemoteViews` 版本（只改 `widget/`，不动调度层） |
 | 5 | `goAsync` 超预算 | `ANR in BroadcastReceiver` / `BroadcastQueue: timeout` | receiver 内只做「入队 + 重排」，任何网络逻辑下沉到 Worker；`RECEIVER_BUDGET_MS` 兜底重排保证链不断 |
 | 6 | DataStore 主线程 I/O | `StrictMode` 违规、启动卡顿 | 所有读写都 `withContext(Dispatchers.IO)`；`Application` 用 `scope.launch`，禁止 `runBlocking` |
 | 7 | `releaseLike` 签名 | `INSTALL_FAILED_...` / 无法安装 | `releaseLike` 固定 `signingConfig = signingConfigs.getByName("debug")` + `isDebuggable = true`，只用于取证；真 release 才用 `KEYSTORE_PATH` / `KEYSTORE_PASSWORD` |

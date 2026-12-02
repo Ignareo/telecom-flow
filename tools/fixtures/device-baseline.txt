@@ -1,0 +1,40 @@
+# 真机基线（M0 实测，2026-12-02 20:17:42 CST）
+# 采集命令：source $ANDROID_TOOLCHAIN_HOME/env.sh 后逐条执行，输出原样粘贴。
+
+$ adb devices -l
+List of devices attached
+10AG960U320021M        device usb:2097152X product:PD2609 model:V2609A device:PD2609 transport_id:30
+
+
+$ adb -s 10AG960U320021M shell getprop ro.product.model
+V2609A
+
+$ adb -s 10AG960U320021M shell getprop ro.build.version.release
+17
+
+$ adb -s 10AG960U320021M shell getprop ro.build.version.sdk
+37
+
+$ adb -s 10AG960U320021M shell getprop ro.vivo.os.version
+17.0
+
+$ adb -s 10AG960U320021M shell getprop ro.product.device
+PD2609
+
+$ adb -s 10AG960U320021M shell getprop ro.product.cpu.abi
+arm64-v8a
+
+$ adb -s 10AG960U320021M shell wm size
+Physical size: 1260x2750
+
+$ adb -s 10AG960U320021M shell wm density
+Physical density: 560
+
+$ adb -s 10AG960U320021M shell getprop ro.build.type
+user
+
+$ adb -s 10AG960U320021M shell getprop ro.debuggable
+0
+
+$ adb -s 10AG960U320021M shell getprop ro.serialno
+10AG960U320021M
