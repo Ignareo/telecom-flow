@@ -1,0 +1,178 @@
+package com.keke.telecomflow.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.keke.telecomflow.data.model.ScheduleState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * §3.5 启动恢复（N12 的单测层覆盖：不启动任何 Activity，`load()` 内部完成恢复）。
+ *
+ * 跨进程语义用「同一个 preferences_pb 文件 + 新 ScheduleStateStore 实例」模拟：
+ * 第一个实例只负责把 `needsReimport=true` 写进文件，随后取消它的 scope，
+ * 第二个实例（模拟下次进程启动）`load()` 时恢复生效。
+ */
+class ScheduleStateStoreTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val scopes = mutableListOf<CoroutineScope>()
+    private val importIdCalls = AtomicInteger(0)
+    private var currentImportId: String? = null
+    private lateinit var file: File
+
+    private fun <R> withStore(importId: String?, block: suspend (ScheduleStateStore) -> R): R = runBlocking {
+        currentImportId = importId
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scopes += scope
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        val store = ScheduleStateStore(
+            dataStore = dataStore,
+            credentialImportId = {
+                importIdCalls.incrementAndGet()
+                currentImportId
+            },
+        )
+        val result = block(store)
+        // 关掉本实例，模拟进程退出，才能在同一文件上开下一个实例
+        scope.coroutineContext[Job]?.cancelAndJoin()
+        scopes.remove(scope)
+        result
+    }
+
+    @After
+    fun tearDown() = runBlocking {
+        scopes.forEach { it.coroutineContext[Job]?.cancelAndJoin() }
+    }
+
+    private fun newFile(): File {
+        file = File(folder.root, "schedule-${System.nanoTime()}.preferences_pb")
+        return file
+    }
+
+    @Test
+    fun load_runsRecoveryWithoutActivity() {
+        newFile()
+        // 上一个「进程」留下的状态：待重导入、有退避窗口、没有 ack 过任何 importId
+        withStore(importId = null) { store ->
+            store.update {
+                it.copy(
+                    needsReimport = true,
+                    reimportPrompted = true,
+                    failStreak = 2,
+                    nextEligibleAt = Instant.parse("2026-12-02T10:00:00Z"),
+                    acknowledgedImportId = null,
+                )
+            }
+        }
+        // 新进程：同名文件 + 有有效凭据（import-1）
+        val recovered = withStore(importId = "import-1") { it.load() }
+        assertEquals(false, recovered.needsReimport)
+        assertEquals(false, recovered.reimportPrompted)
+        assertEquals(0, recovered.failStreak)
+        assertNull(recovered.nextEligibleAt)
+        assertEquals("import-1", recovered.acknowledgedImportId)
+    }
+
+    @Test
+    fun recovery_isIdempotent_andCached() {
+        newFile()
+        withStore(importId = "import-1") { store ->
+            store.recoverIfNeeded()
+            val callsAfterFirst = importIdCalls.get()
+            store.recoverIfNeeded()
+            store.recoverIfNeeded()
+            assertEquals("恢复只做一次（进程内标志短路）", callsAfterFirst, importIdCalls.get())
+        }
+    }
+
+    @Test
+    fun sameImportId_isNotResetAgain() {
+        newFile()
+        withStore(importId = "import-1") { it.load() }             // 首次恢复：ack import-1
+        withStore(importId = "import-1") { store ->
+            store.update { it.copy(needsReimport = true) }          // 同进程内重新标记（如 X201）
+        }
+        // 下一次进程启动，importId 没变 → 不得再被恢复复位
+        val after = withStore(importId = "import-1") { it.load() }
+        assertTrue("同一 importId 不应清除 needsReimport", after.needsReimport)
+    }
+
+    @Test
+    fun newImportId_resetsAgain() {
+        newFile()
+        withStore(importId = "import-1") { it.load() }
+        withStore(importId = "import-1") { store ->
+            store.update { it.copy(needsReimport = true, failStreak = 2) }
+        }
+        val after = withStore(importId = "import-2") { it.load() }
+        assertEquals(false, after.needsReimport)
+        assertEquals(0, after.failStreak)
+        assertEquals("import-2", after.acknowledgedImportId)
+    }
+
+    @Test
+    fun update_roundTripsAllFields() {
+        newFile()
+        val now = Instant.parse("2026-12-02T06:00:00Z")
+        withStore(importId = "import-1") { store ->
+            store.update {
+                it.copy(
+                    lastAttemptAt = now,
+                    lastSuccessAt = now.minusSeconds(60),
+                    failStreak = 3,
+                    baseInterval = Duration.ofMinutes(30),
+                    nextEligibleAt = now.plusSeconds(900),
+                    nextAlarmAt = now.plusSeconds(1800),
+                    quietHoursEnabled = false,
+                    notificationsEnabled = false,
+                    exactAlarmEnabled = true,
+                )
+            }
+            val loaded = store.load()
+            assertEquals(now, loaded.lastAttemptAt)
+            assertEquals(now.minusSeconds(60), loaded.lastSuccessAt)
+            assertEquals(3, loaded.failStreak)
+            assertEquals(Duration.ofMinutes(30), loaded.baseInterval)
+            assertEquals(now.plusSeconds(900), loaded.nextEligibleAt)
+            assertEquals(now.plusSeconds(1800), loaded.nextAlarmAt)
+            assertEquals(false, loaded.quietHoursEnabled)
+            assertEquals(false, loaded.notificationsEnabled)
+            assertEquals(true, loaded.exactAlarmEnabled)
+        }
+    }
+
+    @Test
+    fun markAuthCorrupted_setsNeedsReimport() {
+        newFile()
+        val now = Instant.parse("2026-12-02T06:00:00Z")
+        withStore(importId = "import-1") { store ->
+            store.update { ScheduleState(lastAttemptAt = now, failStreak = 4, nextEligibleAt = now.plusSeconds(600)) }
+            val corrupted = store.markAuthCorrupted()
+            assertEquals(true, corrupted.needsReimport)
+            assertEquals(false, corrupted.reimportPrompted)
+            assertEquals(0, corrupted.failStreak)
+            assertNull(corrupted.nextEligibleAt)
+            assertEquals("lastAttemptAt 不清", now, corrupted.lastAttemptAt)
+        }
+    }
+}

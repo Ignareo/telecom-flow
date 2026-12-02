@@ -8,8 +8,10 @@ import com.keke.telecomflow.core.SystemAppClock
 import com.keke.telecomflow.data.AuthStore
 import com.keke.telecomflow.data.FlowParser
 import com.keke.telecomflow.data.FlowStore
+import com.keke.telecomflow.data.ScheduleStateStore
 import com.keke.telecomflow.data.authDataStore
 import com.keke.telecomflow.data.flowDataStore
+import com.keke.telecomflow.data.scheduleDataStore
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.net.ApiOutcome
 import com.keke.telecomflow.net.OkHttpTelecomApi
@@ -40,9 +42,17 @@ class AppGraph(context: Context) {
         AuthStore(
             appContext.authDataStore,
             onCorrupted = {
-                // M1：坏密文只清凭据并留痕；needsReimport 的落盘由 M2 的 ScheduleStateStore 接
-                Log.w("AppGraph", "凭据损坏已清除，等待重新导入")
+                Log.w("AppGraph", "凭据损坏已清除，标记 needsReimport")
+                scheduleStore.markAuthCorrupted()
             },
+        )
+    }
+
+    /** 调度状态：M2 起由闸门/调度链共享；`load()` 内部即完成幂等启动恢复（N12）。 */
+    val scheduleStore: ScheduleStateStore by lazy {
+        ScheduleStateStore(
+            dataStore = appContext.scheduleDataStore,
+            credentialImportId = { authStore.read()?.importId },
         )
     }
 
