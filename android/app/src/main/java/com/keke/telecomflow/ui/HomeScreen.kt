@@ -64,8 +64,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "剩余通用语音 ${summary?.voiceGeneralBalanceMin.minuteText()}" +
-                            " ／ 已用 ${summary?.voiceGeneralUsedMin.minuteText()}",
+                        text = "剩余通用语音 ${summary?.voiceGeneralBalanceMin.minuteText()} ／ 已用 ${summary?.voiceGeneralUsedMin.minuteText()}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(

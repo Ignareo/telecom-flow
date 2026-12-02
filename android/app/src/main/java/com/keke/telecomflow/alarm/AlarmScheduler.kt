@@ -70,6 +70,10 @@ class AlarmScheduler(
         store.update { it.copy(nextAlarmAt = candidate) }
     }
 
+    /** 当前是否持有精确闹钟授权（供 receiver 与设置页同步开关状态）。 */
+    fun canScheduleExactNow(): Boolean =
+        context.getSystemService(AlarmManager::class.java)?.let { canScheduleExact(it) } ?: false
+
     suspend fun scheduleQuietly(now: Instant = clock.now()) {
         runCatching { schedule(now) }.onFailure { Log.w(TAG, "重排 alarm 失败", it) }
     }
