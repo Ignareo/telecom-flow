@@ -39,16 +39,14 @@
 
 ### 1.1 环境前置（本机实测事实）
 
-| 项 | 本机状态 | 施工动作 |
-|---|---|---|
 工具链唯一入口：`$ANDROID_TOOLCHAIN_HOME`（SDK / JDK / Gradle 缓存 / 工程缓存全在里面）。
 
 | 项 | 本机状态 | 施工动作 |
 |---|---|---|
 | 架构 / OS | macOS arm64 | — |
-| JDK | **OpenJDK 21**（`$ANDROID_TOOLCHAIN_HOME/jdk/current`），由 `env.sh` 钉好 | 不要用系统 JDK 17；每次开 shell 先 `source $ANDROID_TOOLCHAIN_HOME/env.sh` |
+| JDK | `jdk/current` 是**软链** → `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`（Homebrew OpenJDK 21），由 `env.sh` 钉好 | 不要用系统 JDK 17；每次开 shell 先 `source $ANDROID_TOOLCHAIN_HOME/env.sh` |
 | Android SDK 根 | `$ANDROID_TOOLCHAIN_HOME/sdk`（`ANDROID_HOME` / `ANDROID_SDK_ROOT`） | `android/local.properties` 写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（该文件进 `.gitignore`，新机器上重写一次即可） |
-| `platforms` | `android-37.2`（真实目录）、`android-37 -> android-37.0`、`android-36 -> android-37.2`、`android-35` | 无需再装；`:app` 用 `compileSdk = 37` + `compileSdkMinor = 2` 解析到 android-37.2 |
+| `platforms` | 只有 `android-37.2` 是 `sdk/platforms/` 下的**真实目录**；`android-35 -> ~/Library/Android/sdk/platforms/android-35`、`android-37 -> ~/Library/Android/sdk/platforms/android-37.0`（后者由 M0 用系统 sdkmanager 装 `platforms;android-37.0` 后建软链）、`android-36 -> android-37.2` | 无需再装；`:app` 用 `compileSdk = 37` + `compileSdkMinor = 2` 解析到 android-37.2 |
 | `build-tools` | 34.0.0 / 35.0.0 / 36.0.0 / **37.0.0** | 已满足，无需安装 |
 | `platform-tools` | 37.0.1（`adb`） | 真机取证用 |
 | Gradle | 本机无 `gradle` 命令；wrapper 钉 **9.8.0**，发行版与缓存都在 `$GRADLE_USER_HOME`（toolchain/gradle） | 构建一律走 `$ANDROID_TOOLCHAIN_HOME/gw <工程目录> <task>`，它自己 source `env.sh` 并把 `--project-cache-dir` 落到 `toolchain/project-cache/telecom-flow` |
@@ -4274,8 +4272,8 @@ M0 细则（其余阶段按上表执行）：
 | # | 风险 | 症状 | 处理 / 回滚 |
 |---|---|---|---|
 | 1 | `platforms;android-37` 缺失 | `Failed to find target with hash string 'android-37'` | M0 第一条命令安装；装不上则暂用 `compileSdk 35` 做 M1 编译验证，但**不得**当成验收（`targetSdk` 必须 37） |
-| 2 | AGP 与 Gradle 版本不兼容 | `compileSdk 37 requires AGP ≥ X` / `Unsupported Gradle version` | 优先 AGP 8.14.x + Gradle 8.14.3；被要求升级则 AGP 9.x + `~/.gradle/wrapper/dists/gradle-9.8.0-bin` |
-| 3 | R8 裁剪 `kotlinx.serialization` | release/releaseLike 启动时 `SerializationException` / `serializer not found` | 按 §1.6 的 keep 规则补；用 `releaseLike` 复现（可 `run-as`），不靠 release 猜 |
+| 2 | AGP 与 Gradle 版本不兼容 | `compileSdk 37 requires AGP ≥ X` / `Unsupported Gradle version` | 已定型为 **AGP 9.5.3 + Gradle 9.8.0**，统一走 `gw`（SDK/JDK/依赖/发行版都在 android-toolchain）；再升级先跑 §1.8 的回归命令 |
+| 3 | R8 裁剪 `kotlinx.serialization` | 真 release 启动时 `SerializationException` / `serializer not found` | **R8 证据只认 `:app:assembleRelease`**：AGP 9 下 `releaseLike` 的 `isDebuggable = true` 会关闭 R8（构建期已有 `DEBUGGABLE_AND_MINIFIED_ENABLED` 警告），因此 `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 取证，**不得**拿它证明序列化存活；keep 规则按 §1.6 |
 | 4 | Glance 与 Compose 版本冲突 | `Duplicate class` / `NoSuchMethodError: provideContent` | 把 `glance` 退到与 `composeBom` 同批发布的稳定版；必要时把小组件整体降级为 `RemoteViews` 版本（只改 `widget/`，不动调度层） |
 | 5 | `goAsync` 超预算 | `ANR in BroadcastReceiver` / `BroadcastQueue: timeout` | receiver 内只做「入队 + 重排」，任何网络逻辑下沉到 Worker；`RECEIVER_BUDGET_MS` 兜底重排保证链不断 |
 | 6 | DataStore 主线程 I/O | `StrictMode` 违规、启动卡顿 | 所有读写都 `withContext(Dispatchers.IO)`；`Application` 用 `scope.launch`，禁止 `runBlocking` |

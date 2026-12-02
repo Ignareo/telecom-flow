@@ -1,6 +1,6 @@
 # 电信流量助手（Android 原生）—— 项目计划
 > 版本 v1.4 · 2026-12-02
-> **v1.4 修订**：语音主口径改为「通用语音」（`voiceBars` 中标题含「通用」的条目），欠费改为 `arrear` 优先（§5.3）；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§8、§9）。
+> **v1.4 修订**：① 语音主口径改为「通用语音」（`voiceBars` 中标题含「通用」的条目），欠费改为 `arrear` 优先（§5.3）；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据，**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。
 > 目标设备：Android 17 / vivo OriginOS 7（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
 > 调度前提：全链路不使用前台服务（FGS = 0），刷新由 alarm + WorkManager 驱动（§7.2）
@@ -812,17 +812,21 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "RAW_CACHE_ENABLED", "false")
         }
-        create("releaseLike") {                          // N6 的等价 release 证据（可 run-as）
+        create("releaseLike") {                          // 只作 N6 的 BuildConfig/RAW_CACHE 与可 run-as 证据，不是 R8 证据
             initWith(getByName("release"))               // 与 release 同一套 minify/shrink/RAW_CACHE_ENABLED=false
-            isDebuggable = true                          // 与 release 的差异之一，用于取证
+            isDebuggable = true                          // ⚠️ AGP 9：debuggable=true 会关闭 R8（构建期给 DEBUGGABLE_AND_MINIFIED_ENABLED 警告）
             signingConfig = signingConfigs.getByName("debug")  // debug 签名只用于本机 M1–M2 安装验证；M7 发布包仍用 release keystore（env 注入）
         }
+        // buildConfigField("boolean", "DEBUG_TOOLS_ENABLED", ...)：debug=true；release 与 releaseLike=false。
+        // 契约：它只允许控制「原始响应落盘 / 调试入口」这类本地诊断开关，不得改变调度与出网语义。
     }
     splits { abi { isEnable = false } }                  // 单 ABI，不做 split
 }
 ```
 `releaseLike` 与 release 共用 `RAW_CACHE_ENABLED=false`，只把 `debuggable` 打开以便 `run-as` 断言 `cache/last_raw.json` 不存在；真 release 另断言 `debuggable=false`（`apkanalyzer manifest print`），二者配置同源。
 `minSdk = 36` 是刻意选择：首版只服务这台 Android 17 设备。Android 16 仅尽力安装、不保证运行、不设兼容验收；Android 15 及更低版本不支持（`minSdk 36` 装不上），不写低版本测试承诺。依赖纪律：只用 `material-icons-core`，**禁止** `material-icons-extended`；图标用自绘或少量 vector；无第三方云端服务与统计/推送/广告 SDK。
+`releaseLike` 与 `release` 的证据分工（v1.4）：`releaseLike` 只证明 `RAW_CACHE_ENABLED=false`、`BuildConfig` 取值与「可 `run-as` 取证」；**R8 裁剪 / `kotlinx.serialization` 存活 / 体积门禁只认 `:app:assembleRelease` 的产物**，因为 AGP 9 下 `isDebuggable = true` 会让 R8 不生效。
+
 门禁（M7 验收）：`apkanalyzer apk summary <apk>`、`stat -f '%z bytes' <apk>`。阈值 `6 * 1024 * 1024 = 6291456` 字节，超出即不通过、不许发版。
 超限动作：① `apkanalyzer files list` 定位最大条目并复核传递依赖（`./gradlew :app:dependencies`）；② 资源裁剪（只留 `zh`）与未使用资源清理；③ 仍超限则开 `android.enableR8.fullMode=true` 并复核 keep 规则。
 
