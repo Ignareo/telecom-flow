@@ -41,7 +41,10 @@ FIXTURES_DIR = os.path.join(TOOLS_DIR, "fixtures")
 SAMPLE_PATH = os.path.join(FIXTURES_DIR, "qryImportantData.sample.json")
 MISSING_PATH = os.path.join(FIXTURES_DIR, "qryImportantData.missing.json")
 
-PHONE_RE = re.compile(r"1[3-9][0-9]{9}")
+# PHONE_RE：有边界，识别真正的独立号码（不会被 CDN 图片名里的长数字串误伤）
+# LEGACY_PHONE_RE：与验收用的 grep 同一口径（无边界），用于最后一道「抓不到就算失败」的兜底
+PHONE_RE = re.compile(r"(?<![0-9])1[3-9][0-9]{9}(?![0-9])")
+LEGACY_PHONE_RE = re.compile(r"1[3-9][0-9]{9}")
 HEX_LIKE_RE = re.compile(r"^[0-9a-fA-F]{24,}$")
 B64_LIKE_RE = re.compile(r"^[A-Za-z0-9+/]{32,}={0,2}$")
 
@@ -202,9 +205,19 @@ def sanitize(node, counters):
     if isinstance(node, list):
         return [sanitize(item, counters) for item in node]
     if isinstance(node, str):
-        if PHONE_RE.search(node):
+        if PHONE_RE.fullmatch(node.strip()):
             counters["<PHONE>"] = counters.get("<PHONE>", 0) + 1
             return "<PHONE>"
+        if PHONE_RE.search(node):
+            # 自由文本/URL 里夹带真实号码：只换掉号码本身，保留其余结构
+            matched = len(PHONE_RE.findall(node))
+            counters["<PHONE>"] = counters.get("<PHONE>", 0) + matched
+            node = PHONE_RE.sub("<PHONE>", node)
+        # 兜底：与验收 grep 同口径再扫一遍，把长数字串里的「号码形态子串」也打掉，
+        # 保证 fixtures 手机号正则命中数恒为 0（<NUM> 保留原串位置信息）
+        while LEGACY_PHONE_RE.search(node):
+            counters["<NUM>"] = counters.get("<NUM>", 0) + 1
+            node = LEGACY_PHONE_RE.sub("<NUM>", node, count=1)
         if HEX_LIKE_RE.match(node) or (B64_LIKE_RE.match(node) and len(node) >= 32):
             counters["<TOKEN>"] = counters.get("<TOKEN>", 0) + 1
             return "<TOKEN>"
@@ -222,7 +235,7 @@ def find_phone_leaks(node, path="", leaks=None):
     elif isinstance(node, list):
         for index, item in enumerate(node):
             find_phone_leaks(item, path + "[%d]" % index, leaks)
-    elif isinstance(node, str) and PHONE_RE.search(node):
+    elif isinstance(node, str) and LEGACY_PHONE_RE.search(node):
         leaks.append(path + " = " + node)
     return leaks
 

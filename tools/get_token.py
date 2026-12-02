@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """电脑端登录脚本：POST userLoginNormal → tools/token_v2.json + 终端打印同一份 JSON。
 
-用法：
-    export TELECOM_PHONE=13800000000
-    export TELECOM_PWD='服务密码'      # 或写入 tools/.env（chmod 600）
-    python3 tools/get_token.py
+两条登录路线：
+1) 服务密码（默认）：export TELECOM_PWD 或写 tools/.env，`python3 tools/get_token.py`
+2) 短信验证码（政企号无法取得客户密码时用）：`--sms`，分步执行，每步都读同一条命令
 
-    python3 tools/get_token.py --dry-run   # 不联网、不写文件，只打印脱敏后的请求体
-    python3 tools/get_token.py --help
+    python3 tools/get_token.py --sms            # ① 发码（必要时先取图形验证码）
+    python3 tools/get_token.py --sms            # ② 若要求图形验证码：按提示输入 4 位码
+    python3 tools/get_token.py --sms            # ③ 输入 6 位短信码 → 换 token 并落盘
+    python3 tools/get_token.py --sms --status   # 查看当前停在哪一步
+    python3 tools/get_token.py --sms --reset-sms
+    python3 tools/get_token.py --sms --dry-run  # 只打印脱敏后的请求体
 
 纪律（PLAN.md §16.3、附录 C）：
-- 服务密码只从环境变量 / tools/.env / getpass 读取，**不接受命令行参数**，不打印、不入库。
+- 服务密码 / 短信验证码 / 图形验证码只从环境变量、tools/.env 或 getpass 读取，
+  **不接受命令行参数**，不打印、不写日志、不入库。
 - 成功时先写临时文件再 rename，失败不落半成品；token_v2.json 权限 600。
+- 短信最多发 3 次（状态文件计数），不自动重试。
 - 纯标准库，Python 3.9 兼容（不使用 match / X | None / tomllib）。
 """
 
@@ -45,6 +50,23 @@ DEFAULT_TIMEOUT_SEC = 20
 DRY_RUN_PASSWORD = "DRY_RUN_PLACEHOLDER"
 DRY_RUN_PHONE = "13800000000"
 
+# 短信验证码登录（来源：189.cn APP 网关逆向实现，两份独立实现一致）
+# - flow：getLoginRandomCode →（1016 时 getValidationCode 图形码）→ getSmsIdStatus → userLoginNormal
+# - 登录密文：64 字符定长模板 RSA(PKCS1_v1_5)，用短信码代替服务密码
+SMS_INIT_URL = "https://appgologin.189.cn:9031/login/client/getLoginRandomCode"
+SMS_STATUS_URL = "https://appgologin.189.cn:9031/login/client/getSmsIdStatus"
+CAPTCHA_URL = "https://appgo.189.cn:9200/query/getValidationCode"
+SMS_LOGIN_MODEL = "Xiaomi M2013"
+SMS_CLIENT_TYPE = "#11.0.0#channel35#" + SMS_LOGIN_MODEL + "#"
+SMS_USER_AGENT = SMS_LOGIN_MODEL + "/11.0.0"
+SMS_SYSTEM_VERSION = "13"
+SMS_SCENE = "55"
+SMS_STATE_PATH = "/tmp/telecom-flow-sms-state.json"
+CAPTCHA_IMAGE_PATH = "/tmp/telecom-flow-captcha.jpg"
+MAX_SMS_ATTEMPTS = 3
+STATE_STAGE_CAPTCHA = "captcha_required"
+STATE_STAGE_SENT = "sms_sent"
+
 # 公钥来源：Cp0204/ChinaTelecomMonitor 的 telecom_class.py（PLAN.md §5.4）。
 # 加密内容：`{device_model} {protocol_version}.{uuid12}{手机号}{yyyyMMddHHmmss}{服务密码}0$$$0.`
 RSA_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
@@ -67,6 +89,7 @@ EXIT_NETWORK = 3
 EXIT_AUTH_REJECTED = 4
 EXIT_SMS_REQUIRED = 5
 EXIT_BAD_RESPONSE = 6
+EXIT_CAPTCHA_REQUIRED = 7
 
 
 # ---------------------------------------------------------------- 小工具
@@ -362,7 +385,7 @@ def classify_login(text):
     return "ok", {"token": token, "provinceCode": province, "cityCode": city}
 
 
-def build_import_payload(phone, login):
+def build_import_payload(phone, login, client_type=None, user_agent=None):
     """PLAN.md §5.5 v2 payload（字段顺序与 §17 样例一致）。"""
     return {
         "v": 2,
@@ -370,11 +393,345 @@ def build_import_payload(phone, login):
         "token": login["token"],
         "provinceCode": login["provinceCode"],
         "cityCode": login["cityCode"],
-        "clientType": CLIENT_TYPE,
-        "userAgent": USER_AGENT,
+        "clientType": client_type or CLIENT_TYPE,
+        "userAgent": user_agent or USER_AGENT,
         "consts": {"source": SOURCE, "sourcePassword": SOURCE_PASSWORD, "shopId": SHOP_ID},
         "at": now_cn().isoformat(timespec="seconds"),
     }
+
+
+# ---------------------------------------------------------------- 短信验证码登录
+def header_infos(code, timestamp, user_login_name=""):
+    return {
+        "code": code,
+        "timestamp": timestamp,
+        "clientType": SMS_CLIENT_TYPE,
+        "shopId": SHOP_ID,
+        "source": SOURCE,
+        "sourcePassword": SOURCE_PASSWORD,
+        "token": "",
+        "userLoginName": user_login_name,
+    }
+
+
+def build_sms_init_body(phone, android_id, validation_code="", captcha_key=""):
+    """getLoginRandomCode：发起短信下发；payType/imsi/salesProdId 留空。"""
+    return {
+        "headerInfos": header_infos("getLoginRandomCode", now_cn().strftime("%Y%m%d%H%M%S")),
+        "content": {
+            "attach": "test",
+            "fieldData": {
+                "payType": "",
+                "phoneNum": shift(phone),
+                "validationCode": validation_code,
+                "imsi": "",
+                "salesProdId": "",
+                "key": captcha_key,
+                "androidId": shift(android_id),
+                "scene": SMS_SCENE,
+            },
+        },
+    }
+
+
+def build_sms_status_body(sms_id):
+    return {
+        "headerInfos": header_infos("getSmsIdStatus", now_cn().strftime("%Y%m%d%H%M%S")),
+        "content": {"attach": "test", "fieldData": {"smsId": sms_id}},
+    }
+
+
+def sms_login_plain(phone, timestamp, sms_code):
+    """64 字符定长模板：型号 12 + '$'×15 + 手机号 11 + ts 14 + 短信码 6 + '$'×6。"""
+    model = SMS_LOGIN_MODEL[:12]
+    plain = model.ljust(12, "$")
+    plain += "$" * 15
+    plain += phone[:11].ljust(11, "$")
+    plain += timestamp[:14]
+    plain += sms_code[:6].ljust(6, "$")
+    plain += "$" * 6
+    return plain[:64]
+
+
+def build_sms_login_body(phone, android_id, sms_code):
+    timestamp = now_cn().strftime("%Y%m%d%H%M%S")
+    cipher = rsa_pkcs1_v1_5_encrypt_b64(sms_login_plain(phone, timestamp, sms_code))
+    return {
+        "headerInfos": header_infos(
+            "userLoginNormal", timestamp, shift(phone)
+        ),
+        "content": {
+            "attach": "test",
+            "fieldData": {
+                "loginType": "2",
+                "accountType": "",
+                "loginAuthCipherAsymmertric": cipher,
+                "deviceUid": "",
+                "phoneNum": shift(phone),
+                "isChinatelecom": "0",
+                "systemVersion": SMS_SYSTEM_VERSION,
+                "androidId": shift(android_id),
+                "loginAuthCipher": "",
+                "authentication": shift(sms_code),
+            },
+        },
+    }
+
+
+def redact_sms_body(body, phone):
+    """--sms --dry-run 展示用：手机号打码、验证码与密文隐藏。"""
+    field = body["content"]["fieldData"]
+    for key in ("phoneNum", "userLoginName"):
+        holder = field if key in field else body["headerInfos"]
+        if key in holder:
+            holder[key] = mask_phone(phone) + "（凯撒+2 前值已打码）"
+    for key in ("authentication", "loginAuthCipherAsymmertric"):
+        if key in field:
+            field[key] = "<hidden: 由短信验证码派生>"
+    return body
+
+
+def random_android_id():
+    return "%016x" % random.SystemRandom().randrange(0, 1 << 64)
+
+
+def load_sms_state():
+    if not os.path.isfile(SMS_STATE_PATH):
+        return {}
+    try:
+        with open(SMS_STATE_PATH, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_sms_state(state):
+    write_private_json(SMS_STATE_PATH, state)
+
+
+def clear_sms_state():
+    try:
+        os.unlink(SMS_STATE_PATH)
+    except OSError:
+        pass
+
+
+def request_json(url, body, timeout, user_agent=SMS_USER_AGENT):
+    """POST 并把响应体解析成 dict；HTTP 非 2xx 也尝试解析。"""
+    status, text = post_json(url, body, timeout)
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, None
+
+
+def sms_result(parsed):
+    """取 responseData.resultCode / resultDesc；data 可能是字符串或对象。"""
+    if not isinstance(parsed, dict):
+        return "", "", None
+    response_data = parsed.get("responseData") or {}
+    if not isinstance(response_data, dict):
+        return "", "", None
+    code = response_data.get("resultCode") or ""
+    desc = response_data.get("resultDesc") or ""
+    data = response_data.get("data")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = None
+    return str(code), str(desc), data if isinstance(data, dict) else None
+
+
+def fetch_captcha(timeout):
+    """取图形验证码，落 PNG（600），返回 (key, path)。"""
+    body = {
+        "headerInfos": header_infos("getValidationCode", now_cn().strftime("%Y%m%d%H%M%S")),
+        "content": {"attach": "test", "fieldData": {}},
+    }
+    status, parsed = request_json(CAPTCHA_URL, body, timeout)
+    code, desc, data = sms_result(parsed)
+    if code != "0000" or not data or not data.get("image"):
+        raise ValueError("图形验证码获取失败：%s %s" % (code, desc))
+    image = data.get("image") or ""
+    if "," in image and image.startswith("data:"):
+        image = image.split(",", 1)[1]
+    raw = base64.b64decode(image)
+    # 服务端返回的是 JPEG（即使旧代码按 .png 命名），按实际字节判断扩展名，避免后缀不符
+    suffix = ".png" if raw[:4] == b"\x89PNG" else ".jpg"
+    path = CAPTCHA_IMAGE_PATH.rsplit(".", 1)[0] + suffix
+    with open(path, "wb") as handle:
+        handle.write(raw)
+    os.chmod(path, 0o600)
+    return data.get("key") or "", path
+
+
+def prompt_chars(label, length, digits_only=False):
+    """从 getpass 读定长串；图形码可含字母，短信码只取数字。不接受 argv、不回显。"""
+    try:
+        value = getpass.getpass("%s（%d 位，不回显）: " % (label, length))
+    except (EOFError, KeyboardInterrupt):
+        print("", file=sys.stderr)
+        return ""
+    value = value.strip()
+    if digits_only:
+        return "".join(ch for ch in value if ch.isdigit())
+    return "".join(ch for ch in value if ch.isalnum())
+
+
+def prompt_digits(label, length):
+    return prompt_chars(label, length, digits_only=True)
+
+
+def sms_send(phone, android_id, timeout, validation_code="", captcha_key=""):
+    """发码。返回 (exit_code, state_patch)。"""
+    body = build_sms_init_body(phone, android_id, validation_code, captcha_key)
+    try:
+        status, parsed = request_json(SMS_INIT_URL, body, timeout)
+    except (urllib.error.URLError, ssl.SSLError, OSError, ValueError) as error:
+        print("网络不可用（%s）：%s" % (SMS_INIT_URL, error), file=sys.stderr)
+        return EXIT_NETWORK, None
+    code, desc, data = sms_result(parsed)
+    if code == "1016":
+        print("服务端要求图形验证码（resultCode=1016）。", file=sys.stderr)
+        return EXIT_CAPTCHA_REQUIRED, None
+    sms_id = (data or {}).get("smsId") or ""
+    if code != "0000" or not sms_id:
+        print("短信下发失败（resultCode=%s）：%s" % (code, desc), file=sys.stderr)
+        return EXIT_AUTH_REJECTED, None
+    return EXIT_OK, {"sms_id": sms_id}
+
+
+def sms_wait_delivered(sms_id, timeout, attempts=5):
+    """轮询 getSmsIdStatus 直到 smsIdStatue=1；不因其失败阻塞登录。"""
+    for index in range(attempts):
+        try:
+            status, parsed = request_json(SMS_STATUS_URL, build_sms_status_body(sms_id), timeout)
+        except (urllib.error.URLError, ssl.SSLError, OSError, ValueError):
+            return None
+        code, _desc, data = sms_result(parsed)
+        if code == "0000" and data and str(data.get("smsIdStatue")) == "1":
+            return True
+        if index < attempts - 1:
+            import time
+
+            time.sleep(1)
+    return False
+
+
+def run_sms(args, phone):
+    state = load_sms_state()
+    if state.get("phone_masked") not in (None, mask_phone(phone)):
+        print("状态文件属于另一个号码（%s），先 --reset-sms。" % state.get("phone_masked"), file=sys.stderr)
+        return EXIT_USAGE
+    android_id = state.get("android_id") or random_android_id()
+    attempts = int(state.get("sms_attempts") or 0)
+
+    if args.dry_run:
+        print("dry-run：不联网、不写 token、不发短信。")
+        print("① POST %s" % SMS_INIT_URL)
+        print(json.dumps(redact_sms_body(build_sms_init_body(phone, android_id), phone),
+                         ensure_ascii=False, indent=2))
+        print("② POST %s" % SMS_STATUS_URL)
+        print(json.dumps(build_sms_status_body("<smsId>"), ensure_ascii=False, indent=2))
+        print("③ POST %s" % LOGIN_URL)
+        print(json.dumps(redact_sms_body(build_sms_login_body(phone, android_id, "123456"), phone),
+                         ensure_ascii=False, indent=2))
+        return EXIT_OK
+
+    stage = state.get("stage")
+
+    if stage == STATE_STAGE_CAPTCHA:
+        captcha = prompt_chars("图形验证码", 4)
+        if len(captcha) != 4:
+            print("图形验证码需 4 位，未发送短信。", file=sys.stderr)
+            return EXIT_USAGE
+        if attempts >= MAX_SMS_ATTEMPTS:
+            print("已达到短信次数上限 %d 次，停止。" % MAX_SMS_ATTEMPTS, file=sys.stderr)
+            return EXIT_AUTH_REJECTED
+        code, patch = sms_send(phone, android_id, args.timeout, captcha, state.get("captcha_key") or "")
+        if code == EXIT_CAPTCHA_REQUIRED:
+            key, path = fetch_captcha(args.timeout)
+            save_sms_state({
+                "phone_masked": mask_phone(phone),
+                "android_id": android_id,
+                "stage": STATE_STAGE_CAPTCHA,
+                "captcha_key": key,
+                "sms_attempts": attempts,
+            })
+            print("图形验证码仍被要求，已刷新：%s" % path, file=sys.stderr)
+            return EXIT_CAPTCHA_REQUIRED
+        if code != EXIT_OK:
+            return code
+        save_sms_state({
+            "phone_masked": mask_phone(phone),
+            "android_id": android_id,
+            "stage": STATE_STAGE_SENT,
+            "sms_id": patch["sms_id"],
+            "sms_attempts": attempts + 1,
+        })
+        print("短信已下发（第 %d/%d 次）。收到 6 位验证码后再次执行本命令。" % (attempts + 1, MAX_SMS_ATTEMPTS))
+        return EXIT_OK
+
+    if stage == STATE_STAGE_SENT:
+        sms_code = prompt_digits("短信验证码", 6)
+        if len(sms_code) != 6:
+            print("验证码需 6 位数字，未提交登录。", file=sys.stderr)
+            return EXIT_USAGE
+        delivered = sms_wait_delivered(state.get("sms_id") or "", args.timeout)
+        if delivered is False:
+            print("提示：短信状态未变为已送达，仍尝试登录。", file=sys.stderr)
+        body = build_sms_login_body(phone, android_id, sms_code)
+        try:
+            status, text = post_json(LOGIN_URL, body, args.timeout)
+        except (urllib.error.URLError, ssl.SSLError, OSError, ValueError) as error:
+            print("网络不可用（%s）：%s" % (LOGIN_URL, error), file=sys.stderr)
+            return EXIT_NETWORK
+        kind, result = classify_login(text)
+        if kind == "ok":
+            payload = build_import_payload(phone, result, SMS_CLIENT_TYPE, SMS_USER_AGENT)
+            path = write_private_json(args.token_path, payload)
+            clear_sms_state()
+            print("已写入 %s（权限 600），以下为同一份 JSON，可直接粘贴导入：" % path)
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return EXIT_OK
+        if kind == "sms":
+            print("仍需要短信/设备验证：%s" % result, file=sys.stderr)
+            return EXIT_SMS_REQUIRED
+        if kind in ("auth", "fail"):
+            print("登录失败（验证码可能已失效或错误）：%s" % result, file=sys.stderr)
+            return EXIT_AUTH_REJECTED
+        print("响应无法识别（HTTP %s）：%s" % (status, result), file=sys.stderr)
+        return EXIT_BAD_RESPONSE
+
+    # 首次进入：先尝试直接发码，服务端要求图形码时再取图
+    if attempts >= MAX_SMS_ATTEMPTS:
+        print("已达到短信次数上限 %d 次，停止。" % MAX_SMS_ATTEMPTS, file=sys.stderr)
+        return EXIT_AUTH_REJECTED
+    code, patch = sms_send(phone, android_id, args.timeout)
+    if code == EXIT_CAPTCHA_REQUIRED:
+        key, path = fetch_captcha(args.timeout)
+        save_sms_state({
+            "phone_masked": mask_phone(phone),
+            "android_id": android_id,
+            "stage": STATE_STAGE_CAPTCHA,
+            "captcha_key": key,
+            "sms_attempts": attempts,
+        })
+        print("需要图形验证码，已保存：%s" % path)
+        print("请查看该图片，再次执行本命令并输入 4 位图形验证码。")
+        return EXIT_CAPTCHA_REQUIRED
+    if code != EXIT_OK:
+        return code
+    save_sms_state({
+        "phone_masked": mask_phone(phone),
+        "android_id": android_id,
+        "stage": STATE_STAGE_SENT,
+        "sms_id": patch["sms_id"],
+        "sms_attempts": attempts + 1,
+    })
+    print("短信已下发（第 %d/%d 次）。收到 6 位验证码后再次执行本命令。" % (attempts + 1, MAX_SMS_ATTEMPTS))
+    return EXIT_OK
 
 
 # ---------------------------------------------------------------- 落盘
@@ -413,6 +770,16 @@ def parse_args(argv):
     parser.add_argument("--env-file", default=ENV_FILE, help=".env 路径（缺省 tools/.env）")
     parser.add_argument("--token-path", default=TOKEN_PATH, help="输出路径（缺省 tools/token_v2.json）")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC, help="网络超时秒数")
+    parser.add_argument(
+        "--sms",
+        action="store_true",
+        help="短信验证码登录（政企号无客户密码时用）：发码/图形码/换 token 分步执行",
+    )
+    parser.add_argument(
+        "--status", "--sms-status", dest="sms_status", action="store_true",
+        help="只查看 --sms 当前停在哪个阶段",
+    )
+    parser.add_argument("--reset-sms", action="store_true", help="清除 --sms 的本地状态文件")
     parser.add_argument("--dry-run", action="store_true", help="不联网、不写文件，打印脱敏后的请求体")
     return parser.parse_args(argv)
 
@@ -440,6 +807,25 @@ def resolve_password(args, env_values):
         return ""
 
 
+def show_sms_status(phone):
+    state = load_sms_state()
+    if not state:
+        print("短信流程未开始（无状态文件）。执行 python3 tools/get_token.py --sms 发码。")
+        return EXIT_OK
+    if state.get("phone_masked") not in (None, mask_phone(phone)):
+        print("状态文件属于另一个号码（%s）。" % state.get("phone_masked"), file=sys.stderr)
+        return EXIT_USAGE
+    stage = state.get("stage") or "未知"
+    if stage == STATE_STAGE_CAPTCHA:
+        print("阶段：等待图形验证码（图片 %s）" % CAPTCHA_IMAGE_PATH)
+    elif stage == STATE_STAGE_SENT:
+        print("阶段：短信已下发，等待 6 位验证码")
+    else:
+        print("阶段：%s" % stage)
+    print("已发短信次数：%s/%d；androidId 已固定。" % (state.get("sms_attempts") or 0, MAX_SMS_ATTEMPTS))
+    return EXIT_OK
+
+
 def main(argv):
     args = parse_args(argv)
     env_values = read_env_file(args.env_file)
@@ -450,6 +836,15 @@ def main(argv):
     if not PHONE_RE.match(phone):
         print("手机号格式不合法（需 1[3-9] 开头 11 位）：%s" % mask_phone(phone), file=sys.stderr)
         return EXIT_USAGE
+
+    if args.reset_sms:
+        clear_sms_state()
+        print("已清除短信登录状态文件。")
+        return EXIT_OK
+    if args.sms_status:
+        return show_sms_status(phone)
+    if args.sms:
+        return run_sms(args, phone)
 
     password = resolve_password(args, env_values)
     if not password:
