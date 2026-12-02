@@ -635,7 +635,7 @@ adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.
 
 | 文件 | 职责 | 依赖方向 |
 |---|---|---|
-| `TelecomFlowApp.kt` | `Application`：建 `AppGraph`、IO 协程触发 `recoverIfNeeded()`、注册回连回调 | 🡒 `AppGraph`、`ScheduleStateStore` |
+| `TelecomFlowApp.kt` | `Application`：建 `AppGraph`、IO 协程触发 `recoverIfNeeded()` 与 `ensurePeriodic()`（回连回调随 `NetworkMonitor` 一起待 M2 尾巴落地） | 🡒 `AppGraph`、`ScheduleStateStore`、`WorkEnqueuer` |
 | `AppGraph.kt` | 手写容器：DataStore / Store / Api / Scheduler / Coordinator 一次性装配，无 DI 框架 | 🡒 全部下层 |
 | `MainActivity.kt` | edge-to-edge 宿主、Compose 导航、`POST_NOTIFICATIONS` 仅前台申请 | 🡒 `ui/*`、`AppGraph` |
 | `core/Consts.kt` | 全部常量唯一出处（附录 B） | 无 |
@@ -660,8 +660,9 @@ adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.
 | `net/NetworkMonitor.kt` | `registerDefaultNetworkCallback` → `CONNECTIVITY` 回连补刷（§4.5） | 🡒 `RefreshCoordinator` |
 | `worker/RefreshGate.kt` | `Trigger` / `Reason` / `Verdict` / `shouldRun`（§5.1） | 🡒 `model`、`core` |
 | `worker/Backoff.kt` | `effectiveInterval` / `onOnlineFailure` / `onSuccess`（§5.5） | 🡒 `model` |
-| `worker/WorkEnqueuer.kt` | unique work 名、`KEEP` / `APPEND_OR_REPLACE`、periodic 配置（§5.6） | 🡒 WorkManager |
-| `worker/RefreshCoordinator.kt` | 初判 + 权威闸门 + POST + 落盘顺序 + 收尾（§5.4） | 🡒 上述 + `net` + `notify` + `widget` |
+| `worker/RefreshEnqueuer.kt` | 入队缝接口（`enqueueOnce` / `ensurePeriodic`），单测注入 fake | 无 |
+| `worker/WorkEnqueuer.kt` | unique work 名、`KEEP` / `APPEND_OR_REPLACE`、periodic `UPDATE` 与 15 分钟硬下限（§5.6） | 🡒 WorkManager、`RefreshEnqueuer` |
+| `worker/RefreshCoordinator.kt` | 初判 + 权威闸门 + POST + 落盘顺序 + 收尾（§5.4）；不持有尚未落地的 snapshot/raw/widget | 🡒 上述 + `net`、`notify`、`data` |
 | `worker/RefreshWorker.kt` | `CoroutineWorker` 薄壳，读 input trigger 转发给 Coordinator | 🡒 `RefreshCoordinator` |
 | `alarm/AlarmScheduler.kt` | 唯一 alarm 出口、`nextAlarmCandidate`、PendingIntent（§5.2） | 🡒 `ScheduleStateStore` |
 | `alarm/AlarmReceiver.kt` | `goAsync` + `Dispatchers.IO` + `finally` 重排（§5.3） | 🡒 `RefreshCoordinator`、`AlarmScheduler` |
@@ -669,7 +670,8 @@ adb -s 10AG960U320021M install -r android/app/build/outputs/apk/debug/app-debug.
 | `alarm/ManualRefreshReceiver.kt` | 通知 action / 小组件键的 `MANUAL` 入队（§6.5） | 🡒 `RefreshCoordinator` |
 | `alarm/ExactAlarmPermissionReceiver.kt` | 精确闹钟授权变化 → 重排（§7.7） | 🡒 `AlarmScheduler` |
 | `plan/PlanCalculator.kt` | 状态等级、日均、预测、断开日文案（§7） | 🡒 `model` |
-| `notify/OngoingNotifier.kt` | 常驻通知（channel、`setOngoing`、刷新 action、降级）（§6.5） | 🡒 `model` |
+| `notify/RefreshNotifier.kt` | 通知出口接口 + `notifyAction` 三态判定（开关/权限）（§6.5） | 🡒 `model` |
+| `notify/OngoingNotifier.kt` | 常驻通知（channel、`setOngoing`、刷新 action、降级）（§6.5） | 🡒 `model`、`ui/Format` |
 | `widget/FlowWidget.kt` | Glance 卡片 2×1 / 4×1 + 2 热区（§6.6） | 🡒 `model`、`ui/Format` |
 | `widget/FlowWidgetReceiver.kt` | `GlanceAppWidgetReceiver` + `WidgetUpdater`（`updateAll` 入口） | 🡒 `FlowWidget` |
 | `widget/WidgetRefreshCallback.kt` | 小组件刷新键的 `ActionCallback`（静默 MANUAL） | 🡒 `RefreshCoordinator` |
@@ -2368,7 +2370,68 @@ class AlarmScheduler(
 
 `MIN_ALARM_LEAD = 30 s` 的作用：当候选时刻已经过去或只差几毫秒时（例如刚写完 `lastSuccessAt` 就重排），保证不会把 alarm 设在「过去」，也避免系统立刻回调形成忙循环。`nextAlarmAt` 允许被提前或延后（改间隔、退避、静默期边界都会动它），不要求单调（`PLAN.md` §7.2 第 6 条）。
 
-### 5.3 AlarmReceiver / BootReceiver（`goAsync` 骨架，全文）
+### 5.3 AlarmReceiver / BootReceiver / ManualRefreshReceiver / ExactAlarmPermissionReceiver（全文）
+
+**`alarm/ReceiverJobs.kt`**
+
+```kotlin
+package com.keke.telecomflow.alarm
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.util.Log
+import com.keke.telecomflow.AppGraph
+import com.keke.telecomflow.TelecomFlowApp
+import com.keke.telecomflow.core.Consts
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val TAG = "ReceiverJobs"
+
+/**
+ * receiver 的统一执行骨架（F2/F3）：
+ * - 命中 `AppGraph.scope`，不再每次 onReceive 新建 CoroutineScope；
+ * - `applicationContext as? TelecomFlowApp` 失败时立刻 `pending.finish()` 返回；
+ * - 业务异常只记日志，`CancellationException` 继续上抛（不吞取消）；
+ * - `pending.finish()` 在 finally 里**无条件**执行。
+ */
+internal fun BroadcastReceiver.runInGraph(
+    context: Context,
+    block: suspend (AppGraph) -> Unit,
+) {
+    val pending = goAsync()
+    val app = context.applicationContext as? TelecomFlowApp
+    if (app == null) {
+        Log.e(TAG, "applicationContext 不是 TelecomFlowApp，放弃本次 ${this::class.simpleName}")
+        pending.finish()
+        return
+    }
+    app.graph.scope.launch {
+        try {
+            block(app.graph)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "${this@runInGraph::class.simpleName} 任务失败", e)
+        } finally {
+            pending.finish()
+        }
+    }
+}
+
+/**
+ * 重排 alarm（F2）：预算超时**不静默**——先 Log.e，再用无预算路径兜底 set 一次，
+ * 保证 alarm 链不会因为一次超时被掐断。
+ */
+internal suspend fun AppGraph.rescheduleAlarmWithBudget() {
+    val withinBudget = withTimeoutOrNull(Consts.RESCHEDULE_BUDGET_MS) { alarmScheduler.scheduleQuietly() }
+    if (withinBudget == null) {
+        Log.e(TAG, "alarm 重排超出 ${Consts.RESCHEDULE_BUDGET_MS}ms 预算，走无预算兜底")
+        alarmScheduler.scheduleQuietly()
+    }
+}
+```
 
 **`alarm/AlarmReceiver.kt`**
 
@@ -2378,48 +2441,28 @@ package com.keke.telecomflow.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
-import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.worker.Trigger
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * alarm 到点：过闸门 + enqueue（不在这里做网络），结束前无条件重排下一次（N9）。
- * 预算 ≤ 10 s；finish() 只在 finally 调用一次；reschedule 在 finally 之前。
+ * 主通道：alarm 到点 → 过闸门 + 入队 + **无条件重排**（PLAN §7.2）。
+ *
+ * 只入队、不直接出网；闸门与落盘顺序由 `RefreshCoordinator` 统一负责（F1）。
+ * 重排在 `finally` 里执行，且超出预算走无预算兜底（F2）。
  */
 class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != AlarmScheduler.ACTION_REFRESH_ALARM) return
-        val result = goAsync()
-        val graph = (context.applicationContext as TelecomFlowApp).graph
-
-        graph.scope.launch {
-            var rescheduled = false
+        runInGraph(context) { graph ->
             try {
                 withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) {
-                    runCatching { graph.refreshCoordinator.request(Trigger.SCHEDULED) }
-                        .onFailure { Log.w(TAG, "初判/enqueue 失败", it) }
-                    graph.alarmScheduler.schedule()      // 在 finally 之前重排
-                    rescheduled = true
+                    graph.refreshCoordinator.request(Trigger.SCHEDULED)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "alarm 处理异常", e)
             } finally {
-                if (!rescheduled) {
-                    withTimeoutOrNull(Consts.RESCHEDULE_BUDGET_MS) {
-                        runCatching { graph.alarmScheduler.schedule() }
-                    }
-                }
-                result.finish()                          // 恰好一次
+                graph.rescheduleAlarmWithBudget()
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "AlarmReceiver"
     }
 }
 ```
@@ -2432,51 +2475,36 @@ package com.keke.telecomflow.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
-import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.worker.Trigger
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 开机 / 应用被替换：重建 periodic + alarm，再 enqueue 一次 BOOT 刷新（P6，无独立启动 Worker）。
- * receivers 里不做网络；闸门 Skip 也照样重建 alarm。
+ * 开机 / 应用被替换后重建调度链（PLAN §7.2）：
+ * `load()` 幂等恢复 → 重建 alarm → 入队一次 BOOT 刷新，收尾无条件重排（F2）。
  */
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val result = goAsync()
-        val graph = (context.applicationContext as TelecomFlowApp).graph
-
-        graph.scope.launch {
-            var rescheduled = false
+        if (intent.action !in ACTIONS) return
+        runInGraph(context) { graph ->
             try {
                 withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) {
-                    runCatching {
-                        val interval = graph.scheduleStore.load().baseInterval
-                        graph.workEnqueuer.ensurePeriodic(interval)
-                    }.onFailure { Log.w(TAG, "periodic 重建失败", it) }
-                    runCatching { graph.refreshCoordinator.request(Trigger.BOOT) }
-                        .onFailure { Log.w(TAG, "BOOT 入队失败", it) }
-                    graph.alarmScheduler.schedule()
-                    rescheduled = true
+                    graph.scheduleStore.load()
+                    graph.refreshCoordinator.request(Trigger.BOOT)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "开机处理异常", e)
             } finally {
-                if (!rescheduled) {
-                    withTimeoutOrNull(Consts.RESCHEDULE_BUDGET_MS) {
-                        runCatching { graph.alarmScheduler.schedule() }
-                    }
-                }
-                result.finish()
+                graph.rescheduleAlarmWithBudget()
             }
         }
     }
 
-    private companion object {
-        const val TAG = "BootReceiver"
+    companion object {
+        private val ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+        )
     }
 }
 ```
@@ -2489,34 +2517,27 @@ package com.keke.telecomflow.alarm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
-import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.worker.Trigger
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 通知「刷新」action 的入口：入队 MANUAL，不启动 App、不改 alarm。 */
+/**
+ * 通知「刷新」action 与小组件刷新键的入口（MANUAL）：不启动 App，只入队一次刷新。
+ * MANUAL 的闸门例外（过静默期/最小间隔/退避，仍受 30 秒防抖）由 Coordinator 判定。
+ * 手动刷新不重排既有 alarm（PLAN §7.2 第 5 条：不许把定时器越推越远）。
+ */
 class ManualRefreshReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val result = goAsync()
-        val graph = (context.applicationContext as TelecomFlowApp).graph
-        graph.scope.launch {
-            try {
-                withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) {
-                    runCatching { graph.refreshCoordinator.request(Trigger.MANUAL) }
-                        .onFailure { Log.w(TAG, "手动刷新入队失败", it) }
-                }
-            } finally {
-                result.finish()
+        runInGraph(context) { graph ->
+            withTimeoutOrNull(Consts.RECEIVER_BUDGET_MS) {
+                graph.refreshCoordinator.request(Trigger.MANUAL)
             }
         }
     }
 
     companion object {
         const val ACTION_MANUAL_REFRESH = "com.keke.telecomflow.action.MANUAL_REFRESH"
-        private const val TAG = "ManualRefresh"
     }
 }
 ```
@@ -2526,25 +2547,34 @@ class ManualRefreshReceiver : BroadcastReceiver() {
 ```kotlin
 package com.keke.telecomflow.alarm
 
-import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.keke.telecomflow.TelecomFlowApp
-import kotlinx.coroutines.launch
+import com.keke.telecomflow.core.Consts
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** 精确闹钟授权变化：立即按新授权状态重排，避免留下失效的精确 alarm（PLAN §7.7 第 4 条）。 */
+/**
+ * 精确闹钟授权变化（授予或撤销）→ 同步开关并立即重排（PLAN §7.7）。
+ * 未授权时 `AlarmScheduler` 自动回落 `setAndAllowWhileIdle`。
+ */
 class ExactAlarmPermissionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) return
-        val graph = (context.applicationContext as TelecomFlowApp).graph
-        graph.scope.launch { graph.alarmScheduler.scheduleQuietly() }
+        runInGraph(context) { graph ->
+            val exact = runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false)
+            withTimeoutOrNull(Consts.RESCHEDULE_BUDGET_MS) {
+                graph.scheduleStore.update { it.copy(exactAlarmEnabled = exact) }
+            }
+            graph.rescheduleAlarmWithBudget()
+        }
+    }
+
+    companion object {
+        const val ACTION_EXACT_ALARM_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
     }
 }
 ```
-
-`goAsync()` 的纪律（P2）：`onReceive()` 里**只**做「启动 IO 协程 + 返回」，绝不 `runBlocking`、绝不用裸 `GlobalScope`（统一用 `AppGraph.scope`，`SupervisorJob + Dispatchers.IO`）；`PendingResult.finish()` 在 `finally` 出现且只出现一次，`AlarmScheduler.schedule()` 在 `finish()` 之前调用，超预算时走 `RESCHEDULE_BUDGET_MS` 的兜底重排——所以无论闸门是 Run 还是 Skip、enqueue 成功还是被 `KEEP` 合并，alarm 链都不会断。
 
 ### 5.4 RefreshWorker 与权威闸门（全文）
 
@@ -2554,23 +2584,16 @@ class ExactAlarmPermissionReceiver : BroadcastReceiver() {
 package com.keke.telecomflow.worker
 
 import android.util.Log
-import com.keke.telecomflow.alarm.AlarmScheduler
-import com.keke.telecomflow.cache.RawCache
 import com.keke.telecomflow.core.AppClock
-import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.data.CredentialRepository
 import com.keke.telecomflow.data.FlowParser
-import com.keke.telecomflow.data.FlowStore
 import com.keke.telecomflow.data.ScheduleStateRepository
-import com.keke.telecomflow.data.SnapshotStore
 import com.keke.telecomflow.data.model.AuthCredential
-import com.keke.telecomflow.data.model.DailySnapshot
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.data.model.ScheduleState
 import com.keke.telecomflow.net.ApiOutcome
 import com.keke.telecomflow.net.TelecomApi
-import com.keke.telecomflow.core.NetworkState
-import com.keke.telecomflow.notify.OngoingNotifier
-import com.keke.telecomflow.widget.WidgetUpdater
+import com.keke.telecomflow.notify.RefreshNotifier
 import java.time.Instant
 
 sealed interface RunReport {
@@ -2579,66 +2602,72 @@ sealed interface RunReport {
     data class Failed(val message: String) : RunReport
 }
 
+/**
+ * 闸门唯一调用点 + 唯一出网点（F1 收口）。
+ *
+ * 写序（不可调换，PLAN §7.2 / §7.4 / §7.8）：
+ * 1. 权威判定用**最新**凭据与状态，不沿用入队时的初判（S15）；
+ * 2. `Verdict.Skip` 一律不写 `lastAttemptAt` / `lastSuccessAt` / `nextEligibleAt`
+ *    （`NEEDS_REIMPORT` 例外：立即落 `needsReimport`，这是 PLAN §7.2 点名的落盘）；
+ * 3. `Verdict.Run` → 同一个 `edit` 写 `lastAttemptAt = now` → 随后**直接 POST**，中间不再过闸；
+ * 4. 成功 → 先写 `ScheduleState.lastSuccessAt`（调度真源）→ 再写 `FlowSummary.fetchedAt`（UI 镜像）；
+ * 5. `X201` / `X110` → 不计数（`failStreak` 保持原值）、`nextEligibleAt` 置 null 退出退避、
+ *    `reimportPrompted` 只在 false→true 时提示一次；处理 X201 本身不再推进 `lastAttemptAt`。
+ *
+ * 出网后的副作用（重排 alarm / 通知）用参数注入，单测可直接断言调用顺序。
+ */
 class RefreshCoordinator(
-    private val credentialRepository: CredentialRepository,
+    private val credentials: CredentialRepository,
     private val scheduleStore: ScheduleStateRepository,
-    private val snapshotStore: SnapshotStore,
-    private val flowStore: FlowStore,
     private val api: TelecomApi,
-    private val rawCache: RawCache,
-    private val notifier: OngoingNotifier,
-    private val widgetUpdater: WidgetUpdater,
-    private val alarmScheduler: AlarmScheduler,
-    private val workEnqueuer: WorkEnqueuer,
-    private val networkState: NetworkState,
+    private val enqueuer: RefreshEnqueuer,
+    private val notifier: RefreshNotifier,
+    private val writeSummary: suspend (FlowSummary) -> Unit,
+    private val rescheduleAlarm: suspend () -> Unit,
+    private val online: () -> Boolean,
     private val clock: AppClock,
 ) {
 
-    /** 触发源入口：只做初判 + enqueue，用于快速拒绝；权威判定在 [runOnce]。 */
+    /** 触发源入口：只做初判 + 入队（快速拒绝），权威判定在 [runOnce]。 */
     suspend fun request(trigger: Trigger) {
         val state = scheduleStore.load()
-        val hasToken = credentialRepository.read() != null
-        val verdict = shouldRun(clock.now(), state, trigger, networkState.isOnline(), hasToken)
+        val credential = credentials.read()
+        val verdict = shouldRun(clock.now(), state, trigger, online(), credential != null)
         if (verdict is Verdict.Skip) {
-            if (verdict.reason == Reason.NEEDS_REIMPORT && !state.needsReimport) {
-                scheduleStore.update { it.copy(needsReimport = true) }   // 无 token 立即落盘
-            }
-            return                                                       // Skip 不写 lastAttemptAt
+            markReimportIfNeeded(verdict.reason, state)
+            return
         }
-        workEnqueuer.enqueueOnce(trigger)
+        enqueuer.enqueueOnce(trigger)
     }
 
-    /** 唯一出网点：读最新凭据与状态，用自身 input trigger 做权威判定。 */
+    /** 唯一出网点：Worker / 手动路径都走这里；入参 trigger 来自 Worker inputData。 */
     suspend fun runOnce(trigger: Trigger): RunReport {
         val now = clock.now()
-        val credential = credentialRepository.read()
+        val credential = credentials.read()
         val state = scheduleStore.load()
-        val verdict = shouldRun(now, state, trigger, networkState.isOnline(), credential != null)
+        val verdict = shouldRun(now, state, trigger, online(), credential != null)
 
         if (verdict is Verdict.Skip) {
-            if (verdict.reason == Reason.NEEDS_REIMPORT && !state.needsReimport) {
-                scheduleStore.update { it.copy(needsReimport = true) }
-            }
+            markReimportIfNeeded(verdict.reason, state)
             return RunReport.Skipped(verdict.reason)
         }
 
         val cred = credential ?: return RunReport.Skipped(Reason.NEEDS_REIMPORT)
 
-        // Verdict.Run：先原子写 lastAttemptAt，随后直接 POST，中间不再过闸
+        // 写序 ①：Run → 同一个 edit 写 lastAttemptAt；写完直接 POST，中间不再过闸（否则被自己的防抖锁死）
         scheduleStore.update { it.copy(lastAttemptAt = now) }
 
-        val outcome = api.query(cred, now)
-        val report: RunReport = when (outcome) {
+        val report: RunReport = when (val outcome = api.query(cred, now)) {
             is ApiOutcome.Success -> handleSuccess(cred, outcome, now)
             ApiOutcome.AuthX201, ApiOutcome.AuthX110 -> {
                 handleAuthInvalid()
-                RunReport.Failed("auth invalid")
+                RunReport.Failed("token 失效，需要重新导入")
             }
             is ApiOutcome.HttpError -> handleFailure(now, outcome.message)
             is ApiOutcome.ParseError -> handleFailure(now, outcome.message)
         }
 
-        alarmScheduler.schedule()   // 成功或失败都先落 ScheduleState，再重算 alarm
+        rescheduleAlarm()   // 成功或失败都先落 ScheduleState，再重算 alarm
         return report
     }
 
@@ -2648,34 +2677,33 @@ class RefreshCoordinator(
         now: Instant,
     ): RunReport {
         val summary = FlowParser.parse(outcome.payload, credential.phone, now)
-            ?: return handleFailure(now, "响应结构不完整")
+            ?: return handleFailure(now, "响应结构不完整（缺 responseData.data）")
 
-        // 顺序固定：先 ScheduleState.lastSuccessAt（调度真源），后 FlowSummary.fetchedAt（UI 镜像）
+        // 写序 ②：先 lastSuccessAt（调度真源），后 FlowSummary.fetchedAt（UI 镜像）；禁止反向
         scheduleStore.update { onSuccess(now, it) }
-        flowStore.write(summary)
+        writeSummary(summary)
 
-        rawCache.writeIfEnabled(outcome.payload.toString())
-
-        val snapshot = buildSnapshot(summary, now)
-        if (snapshot != null) snapshotStore.record(snapshot)   // 缺必需数据不写
-
-        notifier.update(summary, enabled = scheduleStore.load().notificationsEnabled, now = clock.now())   // 开关关闭 → cancel，权限被拒 → 降级
-        widgetUpdater.updateAll()
+        notifier.update(
+            summary = summary,
+            enabled = scheduleStore.load().notificationsEnabled,
+            now = clock.now(),
+        )
         return RunReport.Success
     }
 
+    /**
+     * X201 / 服务端 X110：本次已合法出网（`lastAttemptAt` 保持 Gate 写入值，不回滚），
+     * 但处理本身不再推进它；不计数、不退避、退出已有退避窗口，重导入入口只提示一次。
+     */
     private suspend fun handleAuthInvalid() {
-        // X201 / 服务端 X110：不计数、不退避、退出已有退避窗口；lastAttemptAt 不回滚（确实出网了）
-        // reimportPrompted 是「入口已展示」的去重真源，只在**展示之后**置 true；
-        // needsReimport 与它分开落盘，避免「置位了但没展示」或「展示了但没置位」。
         scheduleStore.update { it.copy(needsReimport = true, nextEligibleAt = null) }
 
         val current = scheduleStore.load()
         if (!current.reimportPrompted) {
             if (current.notificationsEnabled) {
-                notifier.showReimportEntry()      // 通知开 → 通知 action
+                notifier.showReimportEntry()   // 通知关 / 权限被拒 → 首页横幅降级（PLAN §7.6）
             }
-            // 通知关 / 权限被拒 → 首页横幅降级（UI 由 needsReimport 驱动，PLAN §7.6）
+            // 去重真源：展示之后才置位，避免「展示了但没置位」重复提示
             scheduleStore.update { it.copy(reimportPrompted = true) }
         }
     }
@@ -2686,17 +2714,11 @@ class RefreshCoordinator(
         return RunReport.Failed(message)   // 保留上次 FlowSummary，不覆盖
     }
 
-    private fun buildSnapshot(summary: FlowSummary, now: Instant): DailySnapshot? {
-        val used = summary.commonUsedKb ?: return null
-        val balance = summary.commonBalanceKb ?: return null
-        val totalUsed = summary.totalAmountUsedKb ?: return null
-        return DailySnapshot(
-            date = now.atZone(CN_ZONE).toLocalDate(),
-            at = now,
-            commonUsedKb = used,
-            commonBalanceKb = balance,
-            totalAmountUsedKb = totalUsed,
-        )
+    /** 只有「判定到无 token」时立即落盘 needsReimport；其余 Skip 零写。 */
+    private suspend fun markReimportIfNeeded(reason: Reason, state: ScheduleState) {
+        if (reason == Reason.NEEDS_REIMPORT && !state.needsReimport) {
+            scheduleStore.update { it.copy(needsReimport = true) }
+        }
     }
 
     private companion object {
@@ -2715,25 +2737,39 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.keke.telecomflow.TelecomFlowApp
+import kotlinx.coroutines.CancellationException
 
-/** 薄壳：读 input trigger，全部逻辑交 RefreshCoordinator；失败一律 Result.success()（不用 Result.retry）。 */
+/** Worker inputData 的 trigger 解码唯一出处（未知/缺失按 `SCHEDULED`，不猜其它语义）。 */
+fun triggerFromInput(name: String?): Trigger =
+    Trigger.entries.firstOrNull { it.name == name } ?: Trigger.SCHEDULED
+
+/**
+ * 薄壳：只读 input trigger，全部逻辑交 [RefreshCoordinator]。
+ *
+ * 一律 `Result.success()`，不返回 `Result.retry()`——否则系统退避会与本项目 `nextEligibleAt`
+ * 叠加成双退避（PLAN §7.2）。`finally` 里再排一次 alarm 是链不断的最后一道保险（N9），
+ * 与 Coordinator 正常路径的 `rescheduleAlarm()` 用同一 PendingIntent 覆盖，不产生重复条目。
+ */
 class RefreshWorker(
     context: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val graph = (applicationContext as TelecomFlowApp).graph
-        val trigger = inputData.getString(KEY_TRIGGER)
-            ?.let { name -> Trigger.entries.firstOrNull { it.name == name } }
-            ?: Trigger.SCHEDULED
-
+        val app = applicationContext as? TelecomFlowApp
+        if (app == null) {
+            Log.e(TAG, "applicationContext 不是 TelecomFlowApp，跳过本次刷新")
+            return Result.success()
+        }
+        val trigger = triggerFromInput(inputData.getString(KEY_TRIGGER))
         try {
-            graph.refreshCoordinator.runOnce(trigger)
+            app.graph.refreshCoordinator.runOnce(trigger)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.w(TAG, "刷新异常，退避由 nextEligibleAt 接管", e)   // 不用 Result.retry
+            Log.w(TAG, "刷新异常，退避由 nextEligibleAt 接管", e)
         } finally {
-            graph.alarmScheduler.schedule()   // Skip / 异常也重排：链不断的最后一道保险（N9）
+            app.graph.alarmScheduler.scheduleQuietly()
         }
         return Result.success()
     }
@@ -2744,6 +2780,15 @@ class RefreshWorker(
     }
 }
 ```
+
+> M2 实际装配与早期草案的差异（本文件为准）：`SnapshotStore` / `RawCache` / `WidgetUpdater` 属 M3/M4，
+> 尚未落地，`RefreshCoordinator` 因此**不持有**它们；UI 镜像写入与 alarm 重排用构造参数注入
+> （`writeSummary` / `rescheduleAlarm`），通知走 `RefreshNotifier` 接口——这样单测能在 JVM 上
+> 断言写序而不依赖 Android 运行时。
+>
+> **尚未落地的 M2 尾巴（不要当成已实现）**：① `net/NetworkMonitor` 与 `Trigger.CONNECTIVITY`
+> 回连补刷（§4.5 / §7.9）——进程内回调未接，S14 的「进程死亡后无回调」因此暂无对照；
+> ② 小组件与计算层（M3/M4）；③ `OngoingNotifier` 的真机通知可见性只在有成功刷新后才会出现。
 
 顺序与不变量（不可调换）：
 
@@ -2805,6 +2850,25 @@ fun onSuccess(now: Instant, state: ScheduleState): ScheduleState =
 
 ### 5.6 unique work 名与策略
 
+**`worker/RefreshEnqueuer.kt`**
+
+```kotlin
+package com.keke.telecomflow.worker
+
+import java.time.Duration
+
+/**
+ * 出队口（Coordinator 与 WorkEnqueuer 之间唯一的缝）：
+ * 单测用 fake 断言「Skip 不入队 / Run 入队一次」，实现类见 [WorkEnqueuer]。
+ */
+interface RefreshEnqueuer {
+
+    fun enqueueOnce(trigger: Trigger)
+
+    fun ensurePeriodic(interval: Duration)
+}
+```
+
 **`worker/WorkEnqueuer.kt`**
 
 ```kotlin
@@ -2820,29 +2884,45 @@ import androidx.work.workDataOf
 import com.keke.telecomflow.core.Consts
 import java.time.Duration
 
-class WorkEnqueuer(private val context: Context) {
+/** WorkManager 周期任务硬下限（官方 15 分钟）；间隔低于它一律按它排，不做 0 兜底。 */
+val MIN_PERIODIC_INTERVAL: Duration = Duration.ofMinutes(15)
+
+/**
+ * 一次性刷新入队口（唯一策略定义）：`MANUAL` 用 `APPEND_OR_REPLACE` 排队，
+ * 其余来源用 `KEEP` 与在途任务合并（PLAN §7.2 表）。
+ */
+fun oncePolicy(trigger: Trigger): ExistingWorkPolicy =
+    if (trigger == Trigger.MANUAL) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+
+/** 周期恢复入口的间隔归一：只抬高到硬下限，不改用户选定值。 */
+fun periodicInterval(interval: Duration): Duration =
+    if (interval < MIN_PERIODIC_INTERVAL) MIN_PERIODIC_INTERVAL else interval
+
+/**
+ * unique work 名与策略的唯一出队实现。两份 unique 名来自 `Consts`：
+ * `refresh-once`（全部一次性刷新共用一条链）与 `refresh-periodic`（自恢复）。
+ */
+class WorkEnqueuer(private val context: Context) : RefreshEnqueuer {
 
     private val workManager: WorkManager get() = WorkManager.getInstance(context)
 
-    /** SCHEDULED / BOOT / CONNECTIVITY 用 KEEP 合并；MANUAL 用 APPEND_OR_REPLACE 排队。 */
-    fun enqueueOnce(trigger: Trigger) {
-        val policy = if (trigger == Trigger.MANUAL) {
-            ExistingWorkPolicy.APPEND_OR_REPLACE
-        } else {
-            ExistingWorkPolicy.KEEP
-        }
+    override fun enqueueOnce(trigger: Trigger) {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>()
             .setInputData(workDataOf(RefreshWorker.KEY_TRIGGER to trigger.name))
             .build()
-        workManager.enqueueUniqueWork(Consts.UNIQUE_WORK_ONCE, policy, request)
+        workManager.enqueueUniqueWork(Consts.UNIQUE_WORK_ONCE, oncePolicy(trigger), request)
     }
 
-    /** 周期恢复入口：WorkManager 硬下限 15 分钟；改间隔时用 UPDATE 重排，不重建链。 */
-    fun ensurePeriodic(interval: Duration) {
-        val request = PeriodicWorkRequestBuilder<RefreshWorker>(interval)
+    /** 周期恢复：`UPDATE` 重排既有链，不重建（改间隔时也不丢任务）。 */
+    override fun ensurePeriodic(interval: Duration) {
+        val request = PeriodicWorkRequestBuilder<RefreshWorker>(periodicInterval(interval))
             .setInputData(workDataOf(RefreshWorker.KEY_TRIGGER to Trigger.SCHEDULED.name))
             .build()
-        workManager.enqueueUniquePeriodicWork(Consts.UNIQUE_WORK_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
+        workManager.enqueueUniquePeriodicWork(
+            Consts.UNIQUE_WORK_PERIODIC,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request,
+        )
     }
 }
 ```
@@ -2871,8 +2951,16 @@ class WorkEnqueuer(private val context: Context) {
 package com.keke.telecomflow
 
 import android.app.Application
+import android.util.Log
 import kotlinx.coroutines.launch
 
+/**
+ * 应用进程入口：只装配 `AppGraph`，主线程不做 I/O。
+ *
+ * 进程启动后由后台协程完成两件事（不依赖 Activity 是否可见）：
+ * 1. 调度状态幂等恢复（N12）；
+ * 2. 按当前 `baseInterval` 用 `UPDATE` 重排 periodic 自恢复链（改间隔后不丢任务）。
+ */
 class TelecomFlowApp : Application() {
 
     lateinit var graph: AppGraph
@@ -2881,14 +2969,25 @@ class TelecomFlowApp : Application() {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
-        // 进程内启动恢复：不在主线程做 I/O，禁止 runBlocking
-        graph.scope.launch { runCatching { graph.scheduleStore.recoverIfNeeded() } }
-        // periodic 恢复入口：读当前间隔后 UPDATE 重排（不阻塞主线程）
+
         graph.scope.launch {
-            runCatching { graph.workEnqueuer.ensurePeriodic(graph.scheduleStore.load().baseInterval) }
+            try {
+                graph.scheduleStore.recoverIfNeeded()
+            } catch (e: Exception) {
+                Log.w(TAG, "启动恢复失败（下次 load() 会再试）", e)
+            }
         }
-        // 回连补刷入口：仅在进程存活期间有效，失败只记日志（PLAN §7.9）
-        graph.networkMonitor.start()
+        graph.scope.launch {
+            try {
+                graph.workEnqueuer.ensurePeriodic(graph.scheduleStore.load().baseInterval)
+            } catch (e: Exception) {
+                Log.w(TAG, "periodic 重排失败", e)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "TelecomFlowApp"
     }
 }
 ```
@@ -2899,32 +2998,37 @@ class TelecomFlowApp : Application() {
 package com.keke.telecomflow
 
 import android.content.Context
-import androidx.annotation.VisibleForTesting
+import android.util.Log
 import com.keke.telecomflow.alarm.AlarmScheduler
-import com.keke.telecomflow.cache.RawCache
 import com.keke.telecomflow.core.AppClock
 import com.keke.telecomflow.core.NetworkState
 import com.keke.telecomflow.core.SystemAppClock
 import com.keke.telecomflow.data.AuthStore
 import com.keke.telecomflow.data.FlowStore
 import com.keke.telecomflow.data.ScheduleStateStore
-import com.keke.telecomflow.data.SnapshotStore
 import com.keke.telecomflow.data.authDataStore
-import com.keke.telecomflow.data.dailyDataStore
 import com.keke.telecomflow.data.flowDataStore
 import com.keke.telecomflow.data.scheduleDataStore
+import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.net.OkHttpTelecomApi
-import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.TelecomApi
 import com.keke.telecomflow.notify.OngoingNotifier
-import com.keke.telecomflow.widget.WidgetUpdater
+import com.keke.telecomflow.notify.RefreshNotifier
 import com.keke.telecomflow.worker.RefreshCoordinator
 import com.keke.telecomflow.worker.WorkEnqueuer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import java.time.Duration
 
-/** 手写容器：全部单例在这里装配，无 DI 框架（体积与可读性优先）。 */
+/**
+ * 手写容器：全部单例在这里装配，无 DI 框架（体积与可读性优先）。
+ *
+ * M2 起出网只有一个入口：[refreshCoordinator]（`request` 初判入队 / `runOnce` 权威出网）。
+ * receiver、Worker、UI 手动刷新都只碰它，禁止再出现「receiver 直连 api」的路径（F1）。
+ * 计算层（SnapshotStore / 日均与预测）与小组件（WidgetUpdater）属 M3/M4，落地后在这里补装配。
+ */
 class AppGraph(context: Context) {
 
     private val appContext: Context = context.applicationContext
@@ -2932,64 +3036,72 @@ class AppGraph(context: Context) {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val clock: AppClock = SystemAppClock
     val networkState: NetworkState = NetworkState(appContext)
-    val rawCache: RawCache = RawCache(appContext)
     val flowStore: FlowStore = FlowStore(appContext.flowDataStore)
-    val snapshotStore: SnapshotStore = SnapshotStore(appContext.dailyDataStore)
     val api: TelecomApi = OkHttpTelecomApi()
-    val notifier: OngoingNotifier = OngoingNotifier(appContext)
-    val widgetUpdater: WidgetUpdater = WidgetUpdater(appContext)
+    val notifier: RefreshNotifier = OngoingNotifier(appContext)
     val workEnqueuer: WorkEnqueuer = WorkEnqueuer(appContext)
-    val networkMonitor: NetworkMonitor by lazy {
-        NetworkMonitor(appContext, scope, refreshCoordinator)
-    }
 
     val authStore: AuthStore by lazy {
-        AuthStore(appContext.authDataStore, onCorrupted = { scheduleStore.markAuthCorrupted() })
+        AuthStore(
+            appContext.authDataStore,
+            onCorrupted = {
+                Log.w("AppGraph", "凭据损坏已清除，标记 needsReimport")
+                scheduleStore.markAuthCorrupted()
+            },
+        )
     }
 
+    /** 调度状态：M2 起由闸门/调度链共享；`load()` 内部即完成幂等启动恢复（N12）。 */
     val scheduleStore: ScheduleStateStore by lazy {
-        ScheduleStateStore(appContext.scheduleDataStore, credentialImportId = { authStore.read()?.importId })
+        ScheduleStateStore(
+            dataStore = appContext.scheduleDataStore,
+            credentialImportId = { authStore.read()?.importId },
+        )
     }
 
+    /** 唯一 alarm 出口（§5.2）：receiver / Worker / 设置页改间隔都只走它。 */
     val alarmScheduler: AlarmScheduler by lazy { AlarmScheduler(appContext, scheduleStore, clock) }
 
+    /** 唯一出网点（§5.4）：闸门 + 三条写序都在它内部。 */
     val refreshCoordinator: RefreshCoordinator by lazy {
         RefreshCoordinator(
-            credentialRepository = authStore,
+            credentials = authStore,
             scheduleStore = scheduleStore,
-            snapshotStore = snapshotStore,
-            flowStore = flowStore,
             api = api,
-            rawCache = rawCache,
+            enqueuer = workEnqueuer,
             notifier = notifier,
-            widgetUpdater = widgetUpdater,
-            alarmScheduler = alarmScheduler,
-            workEnqueuer = workEnqueuer,
-            networkState = networkState,
+            writeSummary = { summary: FlowSummary -> flowStore.write(summary) },
+            rescheduleAlarm = { alarmScheduler.scheduleQuietly() },
+            online = { networkState.isOnline() },
             clock = clock,
         )
     }
 
-    @VisibleForTesting
-    fun replaceClockForTest(): AppClock = clock
+    val flowSummary: Flow<FlowSummary?> get() = flowStore.summary
+
+    /** 设置页写点（§6.4）：先落 `ScheduleState`，再 `UPDATE` periodic，最后统一重算 alarm。 */
+    suspend fun applyInterval(interval: Duration) {
+        scheduleStore.update { it.copy(baseInterval = interval) }
+        workEnqueuer.ensurePeriodic(interval)
+        alarmScheduler.scheduleQuietly()
+    }
+
+    suspend fun setQuietHours(enabled: Boolean) {
+        scheduleStore.update { it.copy(quietHoursEnabled = enabled) }
+        alarmScheduler.scheduleQuietly()
+    }
+
+    /** 通知开关只影响展示层：关 → 立即 cancel 且不重建；调度与 alarm 不受影响（N2）。 */
+    suspend fun setNotifications(enabled: Boolean) {
+        scheduleStore.update { it.copy(notificationsEnabled = enabled) }
+        if (!enabled) notifier.cancel()
+    }
+
+    suspend fun setExactAlarm(enabled: Boolean) {
+        scheduleStore.update { it.copy(exactAlarmEnabled = enabled) }
+        alarmScheduler.scheduleQuietly()
+    }
 }
-```
-
-**`data/DataStores.kt`**
-
-```kotlin
-package com.keke.telecomflow.data
-
-import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.preferencesDataStore
-
-// 顶层委托保证「同一文件只有一个 DataStore 实例」；文件名即 files/datastore/<name>.preferences_pb
-val Context.authDataStore: DataStore<Preferences> by preferencesDataStore(name = "auth")
-val Context.scheduleDataStore: DataStore<Preferences> by preferencesDataStore(name = "schedule")
-val Context.flowDataStore: DataStore<Preferences> by preferencesDataStore(name = "flow")
-val Context.dailyDataStore: DataStore<Preferences> by preferencesDataStore(name = "daily")
 ```
 
 **`MainActivity.kt`**
@@ -2998,13 +3110,16 @@ val Context.dailyDataStore: DataStore<Preferences> by preferencesDataStore(name 
 package com.keke.telecomflow
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.lifecycleScope
 import com.keke.telecomflow.ui.AppRoot
 import com.keke.telecomflow.ui.TelecomFlowTheme
 import com.keke.telecomflow.worker.Trigger
@@ -3016,18 +3131,36 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> if (!granted) graph.notifier.onPermissionDenied() }
+    ) { granted ->
+        if (!granted) {
+            // 拒绝 → 按「关」降级：cancel 常驻通知、App 内提示；不重复弹窗（PLAN §7.6）
+            graph.notifier.onPermissionDenied()
+        } else {
+            graph.scope.launch { graph.setNotifications(true) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             TelecomFlowTheme {
-                AppRoot(graph = graph, onRequestNotificationPermission = ::requestNotificationPermission)
+                AppRoot(
+                    graph = graph,
+                    onRequestNotificationPermission = ::requestNotificationPermission,
+                    onRequestExactAlarm = ::requestExactAlarm,
+                    onRequestBatteryWhitelist = ::requestBatteryWhitelist,
+                )
             }
         }
-        // 冷启动 / 回前台只补刷，不调用 AlarmScheduler 顺延既有 alarm（PLAN §7.2 第 5 条）
-        lifecycleScope.launch { graph.refreshCoordinator.request(Trigger.RESUME_UNLOCK) }
+        // 冷启动 / 回前台只补刷，不重排既有 alarm（PLAN §7.2 第 5 条）
+        graph.scope.launch {
+            try {
+                graph.refreshCoordinator.request(Trigger.RESUME_UNLOCK)
+            } catch (e: Exception) {
+                Log.w(TAG, "前台补刷入队失败", e)
+            }
+        }
     }
 
     /** 只允许前台 Activity 申请；后台 Worker 只检测授权状态并降级（PLAN §7.6）。 */
@@ -3036,155 +3169,37 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-}
-```
 
-
-**`ui/Theme.kt`**
-
-```kotlin
-package com.keke.telecomflow.ui
-
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-
-/** 单一主题；状态色集中在 PlanCalculator.statusColorArgb，不另立色板。 */
-@Composable
-fun TelecomFlowTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = darkColorScheme(), content = content)
-}
-```
-
-**`ui/AppRoot.kt`**
-
-```kotlin
-package com.keke.telecomflow.ui
-
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import com.keke.telecomflow.AppGraph
-import com.keke.telecomflow.data.SnapshotRules
-import com.keke.telecomflow.data.model.ScheduleState
-import com.keke.telecomflow.plan.PlanCalculator
-import com.keke.telecomflow.worker.Trigger
-import kotlinx.coroutines.launch
-import java.time.Duration
-
-private enum class RootTab(val label: String) { HOME("首页"), IMPORT("导入"), SETTINGS("设置") }
-
-/** 三页导航 + 状态收集；写操作全部落到 AppGraph 的 Store，UI 不自己算偏差。 */
-@Composable
-fun AppRoot(
-    graph: AppGraph,
-    onRequestNotificationPermission: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val summary by graph.flowStore.summary.collectAsState(initial = null)
-    val schedule by graph.scheduleStore.state.collectAsState(initial = ScheduleState())
-    val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())
-    var tab by remember { mutableStateOf(RootTab.HOME) }
-    val now = graph.clock.now()
-
-    val elapsed = PlanCalculator.elapsedDays(now)
-    val daysInMonth = PlanCalculator.daysInMonth(now)
-    val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
-    val homeState = HomeUiState.of(
-        summary = summary,
-        schedule = schedule,
-        trend = SnapshotRules.trendWarning(snapshots, allowance),
-        now = now,
-    )
-
-    Scaffold(
-        modifier = modifier,
-        bottomBar = {
-            NavigationBar {
-                RootTab.entries.forEach { item ->
-                    NavigationBarItem(
-                        selected = tab == item,
-                        onClick = { tab = item },
-                        icon = { Text(item.label.take(1)) },
-                        label = { Text(item.label) },
-                    )
-                }
-            }
-        },
-    ) { innerPadding ->
-        when (tab) {
-            RootTab.HOME -> HomeScreen(
-                state = homeState,
-                now = now,
-                onRefresh = {
-                    onRequestNotificationPermission()
-                    scope.launch { graph.refreshCoordinator.request(Trigger.MANUAL) }
-                },
+    /** 精确刷新开关：只跳系统授权页，不静默申请（PLAN §7.7）。 */
+    fun requestExactAlarm() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                ),
             )
-            RootTab.IMPORT -> ImportScreen(graph)
-            RootTab.SETTINGS -> SettingsScreen(
-                state = schedule,
-                onIntervalChange = { interval: Duration ->
-                    scope.launch {
-                        graph.scheduleStore.update { it.copy(baseInterval = interval) }
-                        graph.workEnqueuer.ensurePeriodic(interval)
-                        graph.alarmScheduler.schedule()
-                    }
-                },
-                onQuietToggle = { enabled ->
-                    scope.launch {
-                        graph.scheduleStore.update { it.copy(quietHoursEnabled = enabled) }
-                        graph.alarmScheduler.schedule()
-                    }
-                },
-                onNotifyToggle = { enabled ->
-                    scope.launch {
-                        graph.scheduleStore.update { it.copy(notificationsEnabled = enabled) }
-                        if (!enabled) graph.notifier.cancel()
-                    }
-                },
-                onExactToggle = { enabled ->
-                    scope.launch {
-                        graph.scheduleStore.update { it.copy(exactAlarmEnabled = enabled) }
-                        graph.alarmScheduler.schedule()
-                    }
-                },
-                onRequestExactAlarm = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                Uri.parse("package:${context.packageName}"),
-                            ),
-                        )
-                    }
-                },
-                onRequestBatteryWhitelist = {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                },
-                onReimport = { tab = RootTab.IMPORT },
-            )
+        } catch (e: Exception) {
+            Log.w(TAG, "精确闹钟授权页不可用，跳应用详情页", e)
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
+    }
+
+    /** 电池优化白名单：只引导到系统列表页，不静默申请（PLAN §7.7）。 */
+    fun requestBatteryWhitelist() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (e: Exception) {
+            Log.w(TAG, "电池优化页不可用，跳系统设置", e)
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private companion object {
+        const val TAG = "MainActivity"
     }
 }
 ```
-
-edge-to-edge 与 insets：`enableEdgeToEdge()` 之后由 `Scaffold` 消费系统栏 inset，`innerPadding` 传给页面容器；首页列表再额外用 `WindowInsets.safeDrawing` 的底部留白，避免手势条压住「刷新」按钮。通知权限只在乐观路径里由前台 Activity 申请：首次刷新成功、或用户在设置页打开通知开关时调用 `requestNotificationPermission()`；后台 Worker 只检测状态并降级（§6.5）。
 
 ### 6.2 首页（组件树、状态只读、0/null 渲染矩阵）
 
@@ -3483,7 +3498,7 @@ fun clearClipboardIfEquals(context: Context, importedJson: String) {
 
 ### 6.4 设置页
 
-**`ui/SettingsScreen.kt`**
+**`ui/SettingsScreen.kt`**（只渲染 + 回调，写操作全部经 `AppGraph`）
 
 ```kotlin
 package com.keke.telecomflow.ui
@@ -3494,19 +3509,35 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.ScheduleState
 import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 
+/**
+ * 设置页（PLAN §7.1 / §7.6 / §7.7）：只渲染 + 回调，写操作全部交 `AppGraph`（UI 不自己落盘）。
+ *
+ * 通知关闭 / 权限被拒都在本页给出降级说明与入口，不反复弹窗；精确闹钟只跳系统授权页，
+ * 是否真正可用由 `AlarmScheduler.canScheduleExactNow()` 决定并在下方标注。
+ */
 @Composable
 fun SettingsScreen(
     state: ScheduleState?,
+    notificationPermissionGranted: Boolean,
+    exactAlarmAvailable: Boolean,
     onIntervalChange: (Duration) -> Unit,
     onQuietToggle: (Boolean) -> Unit,
     onNotifyToggle: (Boolean) -> Unit,
@@ -3514,52 +3545,191 @@ fun SettingsScreen(
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
     onReimport: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val current = state ?: return
+    if (state == null) {
+        Text("状态读取中…", modifier = modifier.fillMaxSize().padding(16.dp))
+        return
+    }
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("刷新间隔")
+        Text("刷新间隔", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Consts.INTERVAL_OPTIONS_MINUTES.forEach { minutes ->
                 Button(
                     onClick = { onIntervalChange(Duration.ofMinutes(minutes)) },
-                    enabled = current.baseInterval.toMinutes() != minutes,
+                    enabled = state.baseInterval.toMinutes() != minutes,
                 ) { Text("$minutes 分钟") }
             }
         }
-        ToggleRow("夜间静默 00:00–07:00", current.quietHoursEnabled, onQuietToggle)
-        ToggleRow("常驻通知", current.notificationsEnabled, onNotifyToggle)
-        ToggleRow("精确刷新（需系统授权）", current.exactAlarmEnabled, onExactToggle)
-        Button(onClick = onRequestExactAlarm, modifier = Modifier.fillMaxWidth()) { Text("打开精确闹钟授权页") }
-        Button(onClick = onRequestBatteryWhitelist, modifier = Modifier.fillMaxWidth()) { Text("电池优化白名单引导") }
-        Button(onClick = onReimport, modifier = Modifier.fillMaxWidth()) { Text("重新导入 token") }
-        Text("当前 alarm 时刻：${current.nextAlarmAt ?: "未排程"}", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
-        Text("失败计数：${current.failStreak}", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+
+        HorizontalDivider()
+        ToggleRow(
+            label = "夜间静默 ${Consts.QUIET_START_HOUR}:00–${Consts.QUIET_END_HOUR}:00",
+            checked = state.quietHoursEnabled,
+            onChange = onQuietToggle,
+        )
+        ToggleRow(
+            label = "常驻通知",
+            checked = state.notificationsEnabled,
+            onChange = onNotifyToggle,
+        )
+        if (!state.notificationsEnabled) {
+            Text(
+                "通知已关闭：不建常驻通知、不启前台服务，但定时刷新继续。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else if (!notificationPermissionGranted) {
+            Text(
+                "通知权限被拒：按「关」降级为「仅组件 + App 内」，定时刷新不受影响。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Button(onClick = onRequestBatteryWhitelist, modifier = Modifier.fillMaxWidth()) {
+                Text("去系统设置开启通知")
+            }
+        }
+
+        HorizontalDivider()
+        ToggleRow(
+            label = "精确刷新（需系统授权）",
+            checked = state.exactAlarmEnabled,
+            onChange = onExactToggle,
+        )
+        Text(
+            if (exactAlarmAvailable) {
+                "精确闹钟可用；关闭或撤销时自动回落 setAndAllowWhileIdle，alarm 链不断。"
+            } else {
+                "精确闹钟不可用：已回落 setAndAllowWhileIdle。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Button(onClick = onRequestExactAlarm, modifier = Modifier.fillMaxWidth()) {
+            Text("打开精确闹钟授权页")
+        }
+
+        HorizontalDivider()
+        Button(onClick = onRequestBatteryWhitelist, modifier = Modifier.fillMaxWidth()) {
+            Text("电池优化白名单引导")
+        }
+        Text(
+            "不静默申请，只跳系统页；加入后间隔更接近设定值，未加入时功能不中断。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        HorizontalDivider()
+        Button(onClick = onReimport, modifier = Modifier.fillMaxWidth()) {
+            Text("重新导入 token")
+        }
+        if (state.needsReimport) {
+            Text("token 已失效，需要重新导入后才能恢复刷新。", style = MaterialTheme.typography.bodySmall)
+        }
+
+        HorizontalDivider()
+        Text("下次 alarm：${state.nextAlarmAt.text()}", style = MaterialTheme.typography.bodySmall)
+        Text("最近出网：${state.lastAttemptAt.text()}", style = MaterialTheme.typography.bodySmall)
+        Text("最近成功：${state.lastSuccessAt.text()}", style = MaterialTheme.typography.bodySmall)
+        Text("失败计数：${state.failStreak}", style = MaterialTheme.typography.bodySmall)
+        state.nextEligibleAt?.let { eligible ->
+            Text("退避至：${eligible.text()}", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label)
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
+
+private val ALARM_TEXT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
+
+private fun Instant?.text(): String =
+    this?.atZone(CN_ZONE)?.format(ALARM_TEXT_FORMAT) ?: "未排程"
 ```
 
-设置改动统一落 `ScheduleStateStore` 并立即重排：
+设置项的落盘与重排（`AppGraph`，唯一写点）——先写 `ScheduleState`，再按需 `UPDATE` periodic 与重算 alarm：
 
 ```kotlin
-suspend fun applyInterval(graph: AppGraph, interval: Duration) {
-    graph.scheduleStore.update { it.copy(baseInterval = interval) }
-    graph.workEnqueuer.ensurePeriodic(interval)   // ExistingPeriodicWorkPolicy.UPDATE
-    graph.alarmScheduler.schedule()               // 统一重算 alarm
+suspend fun applyInterval(interval: Duration) {
+    scheduleStore.update { it.copy(baseInterval = interval) }
+    workEnqueuer.ensurePeriodic(interval)
+    alarmScheduler.scheduleQuietly()
+}
+
+suspend fun setQuietHours(enabled: Boolean) {
+    scheduleStore.update { it.copy(quietHoursEnabled = enabled) }
+    alarmScheduler.scheduleQuietly()
+}
+
+/** 通知开关只影响展示层：关 → 立即 cancel 且不重建；调度与 alarm 不受影响（N2）。 */
+suspend fun setNotifications(enabled: Boolean) {
+    scheduleStore.update { it.copy(notificationsEnabled = enabled) }
+    if (!enabled) notifier.cancel()
+}
+
+suspend fun setExactAlarm(enabled: Boolean) {
+    scheduleStore.update { it.copy(exactAlarmEnabled = enabled) }
+    alarmScheduler.scheduleQuietly()
 }
 ```
 
 ### 6.5 常驻通知（`OngoingNotifier`）
+
+**`notify/RefreshNotifier.kt`**（出口接口 + 唯一判定点）
+
+```kotlin
+package com.keke.telecomflow.notify
+
+import com.keke.telecomflow.data.model.FlowSummary
+import java.time.Instant
+
+/**
+ * 通知出口（Coordinator 依赖的唯一缝）：
+ * - `update(enabled = false)` 必须 `cancel()` 且**不重建**常驻通知（S2 / N2）；
+ * - 权限被拒时只降级（吞掉展示），绝不调起权限请求；后台路径不抛异常。
+ */
+interface RefreshNotifier {
+
+    fun update(summary: FlowSummary, enabled: Boolean, now: Instant)
+
+    /** 重导入入口：只在 Coordinator 判定「未展示过」后调用一次（N4 的 false→true 去重真源）。 */
+    fun showReimportEntry()
+
+    fun cancel()
+
+    /** 权限被拒时的降级动作（只记日志 + cancel，绝不调起权限请求）。 */
+    fun onPermissionDenied()
+}
+
+/** 通知动作的唯一判定点（纯函数，单测直接断言三种组合）。 */
+enum class NotifyAction {
+    /** 开关开 + 有权限：展示/更新常驻通知。 */
+    SHOW,
+
+    /** 开关关：取消已有通知，不重建。 */
+    CANCEL,
+
+    /** 开关开但权限被拒：按「关」降级，不展示也不调权限请求。 */
+    SKIP_PERMISSION_DENIED,
+}
+
+fun notifyAction(enabled: Boolean, canPost: Boolean): NotifyAction = when {
+    !enabled -> NotifyAction.CANCEL
+    canPost -> NotifyAction.SHOW
+    else -> NotifyAction.SKIP_PERMISSION_DENIED
+}
+```
 
 **`notify/OngoingNotifier.kt`**
 
@@ -3584,32 +3754,23 @@ import com.keke.telecomflow.ui.gbText
 import java.time.Instant
 
 /**
- * 常驻通知：NotificationManager + setOngoing(true)，不用前台服务（FGS = 0）。
- * 开关关闭时 update() 直接 cancel() 并返回，绝不重建通知（S2 / N2）；
- * 权限被拒时只降级不崩；权限请求只由前台 Activity 发起（PLAN §7.6）。
+ * 常驻通知：`NotificationManager.notify` + `setOngoing(true)`，**不用前台服务**（PLAN §7.6）。
+ *
+ * 三种输入组合由 [notifyAction] 一处判定：开关关 → `cancel()` 且不重建（S2 / N2）；
+ * 开关开但权限被拒 → 按「关」降级，只记日志不弹窗；权限请求只由前台 Activity 发起。
  */
-class OngoingNotifier(private val context: Context) {
+class OngoingNotifier(private val context: Context) : RefreshNotifier {
 
     private val manager: NotificationManager? = context.getSystemService(NotificationManager::class.java)
 
-    private fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "流量状态",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "常驻显示剩余通用流量"
-            setShowBadge(false)
-        }
-        manager?.createNotificationChannel(channel)
-    }
-
-    fun update(summary: FlowSummary, enabled: Boolean, now: Instant) {
-        if (!enabled) {
-            cancel()          // 开关关闭：不重建通知，并清掉已有条目（S2 / N2）
+    override fun update(summary: FlowSummary, enabled: Boolean, now: Instant) {
+        val action = notifyAction(enabled, canPost())
+        if (action != NotifyAction.SHOW) {
+            // 关闭 → cancel；权限被拒 → 同一降级路径（cancel + 日志），两条都不重建通知
+            if (action == NotifyAction.SKIP_PERMISSION_DENIED) onPermissionDenied() else cancel()
             return
         }
-        if (!canPost()) return
+
         ensureChannel()
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -3620,7 +3781,8 @@ class OngoingNotifier(private val context: Context) {
         val refreshIntent = PendingIntent.getBroadcast(
             context,
             0,
-            Intent(context, ManualRefreshReceiver::class.java).setAction(ManualRefreshReceiver.ACTION_MANUAL_REFRESH),
+            Intent(context, ManualRefreshReceiver::class.java)
+                .setAction(ManualRefreshReceiver.ACTION_MANUAL_REFRESH),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
@@ -3641,9 +3803,11 @@ class OngoingNotifier(private val context: Context) {
         manager?.notify(Consts.NOTIFICATION_ID, notification)
     }
 
-    /** 重导入入口：只在 coordinator 判定「未展示过」后调用一次（N4 的 false→true 去重真源）。 */
-    fun showReimportEntry() {
-        if (!canPost()) return
+    override fun showReimportEntry() {
+        if (!canPost()) {
+            onPermissionDenied()
+            return
+        }
         ensureChannel()
         val openApp = PendingIntent.getActivity(
             context,
@@ -3669,11 +3833,12 @@ class OngoingNotifier(private val context: Context) {
         manager?.notify(REIMPORT_NOTIFICATION_ID, notification)
     }
 
-    fun cancel() {
+    override fun cancel() {
         manager?.cancel(Consts.NOTIFICATION_ID)
     }
 
-    fun onPermissionDenied() {
+    /** 降级路径：只在 App 内提示，不反复弹窗、不后台调权限（PLAN §7.6）。 */
+    override fun onPermissionDenied() {
         Log.i(TAG, "通知权限被拒，降级为「仅组件 + App 内」")
         cancel()
     }
@@ -3685,6 +3850,19 @@ class OngoingNotifier(private val context: Context) {
         return granted && manager != null
     }
 
+    private fun ensureChannel() {
+        if (manager == null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "流量状态",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "常驻显示剩余通用流量"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
     private companion object {
         const val CHANNEL_ID = "flow_ongoing"
         const val REIMPORT_NOTIFICATION_ID = 1002
@@ -3692,8 +3870,6 @@ class OngoingNotifier(private val context: Context) {
     }
 }
 ```
-
-开关与权限语义：`update(summary, enabled = …)` 读 `ScheduleState.notificationsEnabled`，开关关闭 → `cancel()` 并直接返回，定时刷新与小组件继续；开关开但权限被拒 → 按「关」的降级路径表现并标注原因；通知权限状态不影响 `ScheduleState` 与 `AlarmScheduler`（N2）。
 
 ### 6.6 Glance 小组件（2×1 / 4×1，两个热区）
 
@@ -4145,7 +4321,7 @@ sequenceDiagram
 | S3 | 静默期内 `SCHEDULED`/`BOOT`/`RESUME_UNLOCK`/`CONNECTIVITY` → `Skip(QUIET_HOURS)`，`MANUAL` → `Run` | `gate.RefreshGateTest#quietHours_blocksScheduled_allowsManual` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.quietHours_blocksScheduled_allowsManual"` |
 | S4 | 静默期外 `SCHEDULED` 到点 `Run`，间隔改动后 alarm 重算 | `gate.RefreshGateTest#outsideQuietHours_scheduledRuns` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.outsideQuietHours_scheduledRuns"` |
 | S5 | 离线 → `Skip(OFFLINE)`，四字段不变 | `gate.RefreshGateTest#offline_returnsOfflineSkip` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.offline_returnsOfflineSkip"` |
-| S6 | `X201` → `needsReimport=true`、`nextEligibleAt=null`、`failStreak` 不增、重导入入口只出现一次 | `worker.CoordinatorFlowTest#x201_setsNeedsReimportOnce_withoutBackoff` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_setsNeedsReimportOnce_withoutBackoff"` |
+| S6 | `X201` → `needsReimport=true`、`nextEligibleAt=null`、`failStreak` 不增、重导入入口只出现一次 | `worker.CoordinatorFlowTest#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_setsNeedsReimportOnce_withoutBackoff"` |
 | S7 | 白名单有无都只记录触发间隔分布，不崩溃且有陈旧提示 | `device.AlarmChainTest#intervalDistributionRecorded` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.AlarmChainTest` |
 | S8 | 回前台补刷不改既有 `nextAlarmAt`；被 `TOO_SOON` 时 `lastAttemptAt` 不变；无自建服务 | `device.BackgroundForegroundTest#resumeDoesNotRescheduleAlarm` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.BackgroundForegroundTest` |
 | S9 | `commonTotalKb` 为 `null` 与 `0` 两种情况都不做除法、显示「—」、无 NaN/Infinity | `plan.PlanCalculatorTest#totalZeroOrNull_noDivision` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.totalZeroOrNull_noDivision"` |
@@ -4159,8 +4335,8 @@ sequenceDiagram
 | S17 | 时钟回拨 / 早触发：`clockRewound` 守卫跳过 DEBOUNCED/BACKOFF/TOO_SOON，在线有 token 时仍 `Run` | `gate.RefreshGateTest#clockRewound_skipsTimeChecks` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.clockRewound_skipsTimeChecks"` |
 | N1 | 静默期 00:00–07:00 内定时类触发零出网、`lastAttemptAt` 不推进 | `gate.RefreshGateTest#quietHours_blocksScheduled_allowsManual` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.gate.RefreshGateTest.quietHours_blocksScheduled_allowsManual"` |
 | N2 | 通知关：不创建通知、无自建服务、调度继续（Run 与 `nextAlarmAt` 为证） | `device.NotificationSwitchTest#notificationOffKeepsScheduling` | `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.NotificationSwitchTest` |
-| N3 | Gate 前离线：`failStreak`/`lastAttemptAt`/`lastSuccessAt`/`nextEligibleAt` 四字段前后不变 | `worker.CoordinatorFlowTest#offline_skipKeepsFourFields` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.offline_skipKeepsFourFields"` |
-| N4 | `X201` 退出退避且不计数：`nextEligibleAt` 变 null、`failStreak` 仍为 1、后续 Skip 不推进、重导入后清零 | `worker.CoordinatorFlowTest#x201_keepsFailStreak_andNullsBackoff` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_andNullsBackoff"` |
+| N3 | Gate 前离线：`failStreak`/`lastAttemptAt`/`lastSuccessAt`/`nextEligibleAt` 四字段前后不变 | `worker.CoordinatorFlowTest#skip_offline_writesNothing_andNeverPosts` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.offline_skipKeepsFourFields"` |
+| N4 | `X201` 退出退避且不计数：`nextEligibleAt` 变 null、`failStreak` 仍为 1、后续 Skip 不推进、重导入后清零 | `worker.CoordinatorFlowTest#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest.x201_keepsFailStreak_andNullsBackoff"` |
 | N5 | `commonTotalKb` 为 `null` / `0` 均无除法、无 NaN/Infinity、文案「—」 | `plan.PlanCalculatorTest#totalZeroOrNull_noDivision` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.totalZeroOrNull_noDivision"` |
 | N6 | 原始 JSON 不写 DataStore；`releaseLike` 下 `cache/last_raw.json` 不存在 | `device.RawCacheTest#releaseLikeDoesNotWriteRawCache` | `cd android && ./gradlew :app:connectedReleaseLikeAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.RawCacheTest` |
 | N7 | `allowBackup=false` 且坏密文不崩：清凭据 + 进导入页 | `device.KeystoreRecoveryTest#badCipherTriggersReimport` | `cd android && ./gradlew :app:connectedReleaseLikeAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.keke.telecomflow.device.KeystoreRecoveryTest` |
@@ -4172,6 +4348,11 @@ sequenceDiagram
 | N13 | `commonOverKb > 0` 时恒 `OVER`（即使 `commonTotalKb == null`），`deviation == null`，不抛异常 | `plan.PlanCalculatorTest#overTakesPrecedence` | `cd android && ./gradlew :app:testDebugUnitTest --tests "com.keke.telecomflow.plan.PlanCalculatorTest.overTakesPrecedence"` |
 | S18（v1.4） | 语音主口径取通用：真实 fixture → `voiceGeneralBalanceMin=6002`、`voiceDedicatedBalanceMin=2000`、`voiceBalanceMin`（合计）仍 `8002`；删掉「通用」条目 → 回落合计；`"0"` 读成 0、`""` 读成 null | `data.FlowParserTest#realFixture_numericStringsParsed_emptyAndMissingAreNull` / `#voiceBars_withoutGeneral_fallsBackToVoiceDataInfo` / `#literalZeroString_isZero_notNull` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.FlowParserTest"` |
 | S19（v1.4） | 欠费取 arrear：`arrear="5175.10"` 优先于 `balance="0.00"`；arrear 缺失/空串 → 回落 `balance`；旧 JSON（无新键）反序列化不崩且新字段为 null | `data.FlowParserTest#arrear_missingOrEmpty_fallsBackToBalance` / `data.FlowSummaryCompatTest#oldFlowJson_withoutNewFields_decodesWithNulls` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.data.*"` |
+| S20（M2 本轮） | 写序：Run 同一 edit 先写 `lastAttemptAt` → 再 POST → 成功后先 `lastSuccessAt` 后 `fetchedAt`（事件序 6 项逐项比对）；`Skip(OFFLINE/DEBOUNCED/QUIET_HOURS)` 零写 | `worker.CoordinatorFlowTest#run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary` / `#run_doesNotWriteFetchedAtBeforeScheduleState` / `#skip_offline_writesNothing_andNeverPosts` / `#skip_debounced_insideThirtySeconds_writesNothing` | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.CoordinatorFlowTest"` |
+| S21（M2 本轮） | 在线失败只加 `failStreak`/`nextEligibleAt`，不动 `lastSuccessAt`、不写 UI 镜像；成功清零退避 | `worker.CoordinatorFlowTest#failure_incrementsStreak_andKeepsLastSuccess` / `#success_clearsBackoffAndFailStreak` | 同上 |
+| S22（M2 本轮） | MANUAL 在静默期内入队、定时类不入队；`request()` 永不出网点（只入队）；退避窗口内 MANUAL 可出网并对 X201 退出退避 | `#request_manualInQuietHours_enqueues_butScheduledDoesNot` / `#request_neverPostsDirectly_onlyEnqueues` / `#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt` | 同上 |
+| S23（M2 本轮） | unique work 名与策略：`refresh-once`/`refresh-periodic` 常量、`MANUAL=APPEND_OR_REPLACE` 其余 `KEEP`（5 个 Trigger 逐格）、input trigger 往返、周期硬下限 15 分钟不写 0 | `worker.WorkEnqueuerPolicyTest`（4 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.worker.WorkEnqueuerPolicyTest"` |
+| S24（M2 本轮） | 通知开关/权限三态判定：开关关=CANCEL（即使有权限）、开关开+权限拒=降级不展示、开关开+有权限=SHOW | `notify.NotifyActionTest`（3 例） | `gw <repo>/android :app:testDebugUnitTest --tests "com.keke.telecomflow.notify.NotifyActionTest"` |
 
 `S17` / `N11` 配套的两个断言方向：**闸门侧**用 `SCHEDULED_SKEW` 容忍 5 秒内的提前投递（`-3 s` → `Run`，避免早触发被判 `TOO_SOON` 而空转一个周期；`-6 s` 超出容差 → `Skip(TOO_SOON)` 且 `lastAttemptAt` 不变）；**排程侧**用 `MIN_ALARM_LEAD` 保证候选不落在过去（`nextAlarmCandidate` 末尾的 `maxOf(候选, now + MIN_ALARM_LEAD)`）。`lastAttemptAt = now + 1 h`（非静默期注入，如 14:00）时 `clockRewound` 守卫生效 → `Run`，与上面两例一起构成 N11 的三例。两条都在上表各有一行。
 
@@ -4243,6 +4424,11 @@ python3 tools/pb_state.py /tmp --field lastAttemptAt # 只取值，便于前后 
 |---|---|---|---|
 | 首页「剩余通用语音」显示 8002（合计）而不是官方 6002 | `voiceGeneralBalanceMin == 6002` 且 `voiceBalanceMin == 8002`（真实 fixture） | `voiceBars` 里存在标题含「通用」的条目；官方小程序主界面同屏对账 | task-8（v1.4 口径） |
 | 首页「当前欠费」显示 0.00 而不是 5175.1 | `arrearYuan == "5175.10"`（`balance="0.00"` 只作原值保留） | `indexBalanceDataInfo.arrear` 非空；官方小程序主界面同屏对账 | task-8（v1.4 口径） |
+| alarm 到点直接出网、静默期仍发请求（F1） | `grep -rn "shouldRun" android/app/src/main/java` 只有 `worker/RefreshCoordinator.kt` 两处调用；`grep -rn "refreshOnce" android/app/src/main/java` 为 0；receiver 全部 `coordinator.request(Trigger.X)` | 任一 receiver 出现 `api.query`/`refreshOnce` 即回归 | task-4（F1） |
+| Skip 仍推进 `lastAttemptAt`（N9） | `CoordinatorFlowTest#skip_offline_writesNothing_andNeverPosts` 断言 `store.updateCalls == 0` 且四字段前后相等 | Gate 分支被搬进 Write 侧或 Coordinator 提前写 `lastAttemptAt` | task-4（F1） |
+| UI 比调度真源更新（`fetchedAt` 先于 `lastSuccessAt`） | `CoordinatorFlowTest#run_recordsWriteOrder_attemptThenPost_thenSuccessThenSummary` 事件序 6 项固定 | 有人把 `flowStore.write` 提到 `onSuccess` 之前 | task-4（F1） |
+| X201 进退避 / 重复提示 | `#x201_keepsFailStreak_exitsBackoff_promptsOnce_andDoesNotAdvanceAttempt`：`failStreak` 仍 1、`nextEligibleAt == null`、`reimportEntries == 1` | `handleAuthInvalid` 改走 `onOnlineFailure` 或去掉 `reimportPrompted` 去重 | task-4（F1） |
+| 通知关了还在建常驻通知（N2 / S2） | `NotifyActionTest#switchOff_cancels_evenWithPermission`；真机 `dumpsys notification` 活动段无本包条目 + `dumpsys activity services` 无本包服务 | `OngoingNotifier.update` 忽略 `enabled` 或新增前台服务 | task-4 |
 
 每条修复追加一行（症状 / 断言 / 守卫条件 / 关联任务）。
 

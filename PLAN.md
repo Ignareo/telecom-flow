@@ -470,6 +470,11 @@ fun onSuccess(now: Instant, s: ScheduleState): ScheduleState =
 - **成功写入顺序固定**：先写 `ScheduleState.lastSuccessAt`（调度真源），再写 `FlowSummary.fetchedAt`（UI 镜像）。允许 UI 短暂滞后，禁止反向（先写 `fetchedAt` 会让 UI 比调度真源更新）。
 - 三个设置字段是 §7.1 设置项的本地镜像：`quietHoursEnabled` 参与闸门判定，`notificationsEnabled` / `exactAlarmEnabled` 只被通知层与 `AlarmScheduler` 读取；均不含敏感数据，随 `schedule.preferences_pb` 明文存放，不新增第 5 个 DataStore 文件。
 
+**`nextAlarmAt` 写入顺序（F6 定案）**：`AlarmScheduler.schedule()` 先 `set*` 交给系统、成功后再 `ScheduleState.update { nextAlarmAt = candidate }`。取舍理由：`dumpsys alarm` 是唯一可复核的外部真源，状态文件只是镜像；先落盘后 `set*` 会在「落盘成功、`set*` 抛异常」时留下**指向一个不存在的 alarm** 的镜像，而先 `set*` 后落盘最坏也只是镜像比系统少一次推进，下一次调用即自愈（同一 `PendingIntent` 覆盖，不产生重复条目）。因此：
+
+- 真机对账以 `dumpsys alarm` 的 `origWhen` 为准，`nextAlarmAt` 与它**相等**才判一致；两者不等时先看是否处于两次写之间的窗口（进程被杀/正在重排），再复跑一次探针，不以单次不一致判缺陷。
+- 重排被 `scheduleQuietly` 包住（F2）：失败只记日志，不改 `nextAlarmAt`，避免镜像指向未排上的时刻。
+
 ### 7.9 回连补刷与进程生命周期
 `ConnectivityManager.NetworkCallback` 在 App 进程存活期间（前台 Activity 或前台触发的 WorkManager 进程内）提供**立即**回连补刷。
 
