@@ -16,8 +16,8 @@ android {
         applicationId = "com.keke.telecomflow"
         minSdk = 36
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh")
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -71,6 +71,15 @@ android {
             initWith(getByName("release"))                      // 与 release 同 minify/shrink/RAW_CACHE_ENABLED=false
             isDebuggable = true                                 // 唯一差异：可 run-as 取证（N6）
             signingConfig = signingConfigs.getByName("debug")   // M1–M2 免 release keystore 直接装
+        }
+    }
+
+    // 产物命名：TelecomFlow-v<versionName>-<buildType>.apk（如 TelecomFlow-v1.0.0-release.apk），
+    // 取代 AGP 默认的 app-release.apk；check_size.sh 的 DEFAULT_APK 与此同步。
+    androidComponents {
+        onVariants { variant ->
+            val vName = variant.outputs.single().versionName.get()
+            variant.outputs.single().outputFileName.set("TelecomFlow-v$vName-${variant.name}.apk")
         }
     }
 

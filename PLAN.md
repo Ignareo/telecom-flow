@@ -949,7 +949,7 @@ android {
 }
 ```
 `releaseLike` 与 release 共用 `RAW_CACHE_ENABLED=false`，只把 `debuggable` 打开以便 `run-as` 断言 `cache/last_raw.json` 不存在；真 release 另断言 `debuggable=false`（`apkanalyzer manifest print`），二者配置同源。
-签名：`signingConfigs.release` 缺省回落 `$HOME/.android/debug.keystore`（`CN=Android Debug`，与设备已装包同证书），存在 `android/keystore.properties`（gitignore，600）时用四键覆盖，代码无需改动；`release` 已配 `signingConfig`，产物是 `app-release.apk` 而非 `unsigned`（AGP 只对配置了 `signingConfig` 的 buildType 签名）。
+签名：`signingConfigs.release` 缺省回落 `$HOME/.android/debug.keystore`（`CN=Android Debug`，与设备已装包同证书），存在 `android/keystore.properties`（gitignore，600）时用四键覆盖，代码无需改动；`release` 已配 `signingConfig`，产物是已签名的 `TelecomFlow-v<版本>-<buildType>.apk` 而非 `unsigned`（`androidComponents.onVariants` 统一改 `outputFileName`，AGP 只对配置了 `signingConfig` 的 buildType 签名）。
 `minSdk = 36` 是刻意选择：首版只服务这台 Android 17 设备。Android 16 仅尽力安装、不保证运行、不设兼容验收；Android 15 及更低版本不支持（`minSdk 36` 装不上），不写低版本测试承诺。依赖纪律：只用 `material-icons-core`，**禁止** `material-icons-extended`；图标用自绘或少量 vector；无第三方云端服务与统计/推送/广告 SDK。
 `releaseLike` 与 `release` 的证据分工（v1.4）：`releaseLike` 只证明 `RAW_CACHE_ENABLED=false`、`BuildConfig` 取值与「可 `run-as` 取证」；**R8 裁剪 / `kotlinx.serialization` 存活 / 体积门禁只认 `:app:assembleRelease` 的产物**，因为 AGP 9 下 `isDebuggable = true` 会让 R8 不生效。
 

@@ -36,8 +36,8 @@ $ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:assembleDebug
 adb -s <serial> install -r <repo>/android/app/build/outputs/apk/debug/app-debug.apk
 
 # 变体路径
-#   releaseLike → android/app/build/outputs/apk/releaseLike/app-releaseLike.apk
-#   release     → android/app/build/outputs/apk/release/app-release.apk
+#   releaseLike → android/app/build/outputs/apk/releaseLike/TelecomFlow-v<版本>-releaseLike.apk
+#   release     → android/app/build/outputs/apk/release/TelecomFlow-v<版本>-release.apk
 
 adb -s <serial> shell am start -n com.keke.telecomflow/.MainActivity
 ```
@@ -100,7 +100,7 @@ PKG=com.keke.telecomflow
 
 # 1) 装 releaseLike
 $ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:assembleReleaseLike
-adb -s <serial> install -r <repo>/android/app/build/outputs/apk/releaseLike/app-releaseLike.apk
+adb -s <serial> install -r <repo>/android/app/build/outputs/apk/releaseLike/TelecomFlow-v<版本>-releaseLike.apk
 
 # 2) 确认可 run-as（flags 里应有 DEBUGGABLE）
 adb -s <serial> shell dumpsys package $PKG | grep -i flags
@@ -205,9 +205,9 @@ apkanalyzer manifest print <apk> | grep -i debuggable       # 期望不存在/�
 
 ```bash
 $ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:assembleRelease
-# → android/app/build/outputs/apk/release/app-release.apk（已签名，不再产出 unsigned）
+# → android/app/build/outputs/apk/release/TelecomFlow-v<版本>-release.apk（已签名，不再产出 unsigned）
 
-APK=<repo>/android/app/build/outputs/apk/release/app-release.apk
+APK=<repo>/android/app/build/outputs/apk/release/TelecomFlow-v<版本>-release.apk
 apksigner verify --print-certs "$APK"     # 证书指纹必须与已装包一致
 tools/check_size.sh "$APK"                # 0=未超限 / 1=超限 / 2=找不到 APK（阈值 6291456 字节）
 shasum -a 256 "$APK"
@@ -219,7 +219,7 @@ shasum -a 256 "$APK"
 **装机**：
 
 ```bash
-adb -s <serial> install -r <repo>/android/app/build/outputs/apk/release/app-release.apk
+adb -s <serial> install -r <repo>/android/app/build/outputs/apk/release/TelecomFlow-v<版本>-release.apk
 ```
 
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` = 新包与已装包证书不同。**不要 `adb uninstall`**（等于清

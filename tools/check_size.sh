@@ -1,7 +1,7 @@
 #!/bin/bash
 # APK 体积门禁（PLAN §16.2 / 附录 B）：阈值 6 × 1024 × 1024 = 6291456 字节。
 # 用法：
-#   tools/check_size.sh                          # 默认 android/app/build/outputs/apk/release/app-release.apk
+#   tools/check_size.sh                          # 默认 android/app/build/outputs/apk/release/TelecomFlow-v*.apk
 #   tools/check_size.sh path/to/app.apk
 # 退出码：0 = 未超限；1 = 超限；2 = 找不到 APK 或用法错误。
 # 不依赖 apkanalyzer：有就附一段 summary，没有只提示、不影响判定。
@@ -9,7 +9,8 @@ set -euo pipefail
 
 LIMIT=6291456
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_APK="$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk"
+DEFAULT_APK="$(ls "$REPO_ROOT"/android/app/build/outputs/apk/release/TelecomFlow-v*.apk 2>/dev/null | head -1)"
+DEFAULT_APK="${DEFAULT_APK:-$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk}"
 APK="${1:-$DEFAULT_APK}"
 
 if [ ! -f "$APK" ]; then
