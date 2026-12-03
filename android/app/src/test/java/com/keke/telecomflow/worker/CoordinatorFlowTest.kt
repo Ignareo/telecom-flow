@@ -2,6 +2,7 @@ package com.keke.telecomflow.worker
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.keke.telecomflow.core.AppClock
+import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.CredentialRepository
 import com.keke.telecomflow.data.ScheduleStateRepository
 import com.keke.telecomflow.data.ScheduleStateStore
@@ -141,7 +142,8 @@ class CoordinatorFlowTest {
         // Skip 零写：没有任何 update，四字段与 POST 计数均不变（N3 / N9）
         assertEquals(0, h.store.updateCalls)
         assertTrue(h.store.updates.isEmpty())
-        assertTrue(h.events.isEmpty())
+        // F7：Skip 只允许「一次重排」这一个副作用事件（链不能断）
+        assertEquals(listOf("alarm.schedule"), h.events)
         assertEquals(0, h.posts)
         val after = h.store.load()
         assertEquals(initial.lastAttemptAt, after.lastAttemptAt)
@@ -162,6 +164,7 @@ class CoordinatorFlowTest {
         assertEquals(0, h.store.updateCalls)
         assertEquals(0, h.posts)
         assertEquals(initial.lastSuccessAt, h.store.load().lastSuccessAt)
+        assertEquals("Skip 后仍必须恰好重排一次（F7 / N9）", 1, h.alarmSchedules())
     }
 
     @Test
@@ -384,6 +387,38 @@ class CoordinatorFlowTest {
         assertNull(h.writtenSummary)                               // 不写 UI 镜像
     }
 
+    // ---- F7 / F8：重排单点 + 接收器预算 ----
+
+    @Test
+    fun runOnce_success_reschedulesExactlyOnce() = runBlocking {
+        val h = harness()
+        assertEquals(RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+        // 一次 runOnce = 一次 Work 的唯一调用：全链路只允许 1 次重排（Worker 已不再额外调）
+        assertEquals(1, h.alarmSchedules())
+    }
+
+    @Test
+    fun runOnce_apiThrows_stillReschedulesExactlyOnce_andRethrows() = runBlocking {
+        val h = harness(queryFailure = RuntimeException("fake api 抛错"))
+
+        val error = runCatching { h.coordinator.runOnce(Trigger.SCHEDULED) }.exceptionOrNull()
+
+        assertTrue("异常照旧上抛给 Worker 记日志", error is RuntimeException)
+        assertEquals("异常路径也必须重排，且只重排一次（F7 / N9）", 1, h.alarmSchedules())
+        assertEquals(listOf("api.query"), h.events.filter { it != "store.update" && it != "alarm.schedule" })
+    }
+
+    @Test
+    fun receiverBudget_leavesRoomForRescheduleUnderGoAsyncDeadline() {
+        // F8：request 阶段 7 s + finally 重排 2 s ≤ goAsync 的 ~10 s 广播 ANR 边界
+        assertEquals(7_000L, Consts.RECEIVER_BUDGET_MS)
+        assertEquals(2_000L, Consts.RESCHEDULE_BUDGET_MS)
+        assertTrue(
+            "request 预算 + 重排预算必须给 goAsync 留余量",
+            Consts.RECEIVER_BUDGET_MS + Consts.RESCHEDULE_BUDGET_MS <= 10_000L,
+        )
+    }
+
     // ---- R2：并发串行 / 重导入原子化 / 成功路径无额外读 ----
 
     @Test
@@ -399,6 +434,8 @@ class CoordinatorFlowTest {
         assertEquals("两条链并发时只能出网一次", 1, h.posts)
         assertEquals(1, results.count { it == RunReport.Success })
         assertEquals(1, results.count { it == RunReport.Skipped(Reason.DEBOUNCED) })
+        // 两轮 runOnce 各自重排一次：成功轮 1 次 + Skip 轮 1 次（Skip 不得 0 次）
+        assertEquals(2, h.alarmSchedules())
         // 写入次数 = 成功路径的 attempt + success 两次；后到的那个 Skip 必须零写
         assertEquals(2, h.store.updateCalls)
     }
@@ -464,7 +501,10 @@ class CoordinatorFlowTest {
         var writtenSummary: FlowSummary? = null,
         var recordedSnapshot: com.keke.telecomflow.data.model.DailySnapshot? = null,
         var widgetUpdates: Int = 0,
-    )
+    ) {
+        /** F7：每轮 runOnce 的重排次数，Run / Skip / 异常都必须恰好 1 次。 */
+        fun alarmSchedules(): Int = events.count { it == "alarm.schedule" }
+    }
 
     private class FakeClock(private val fixed: Instant) : AppClock {
         override fun now(): Instant = fixed
@@ -479,11 +519,13 @@ class CoordinatorFlowTest {
     private class RecordingApi(
         private val events: MutableList<String>,
         private val outcome: ApiOutcome,
+        private val failure: Throwable?,
         private val onQuery: suspend () -> Unit,
     ) : TelecomApi {
         override suspend fun query(credential: AuthCredential, now: Instant): ApiOutcome {
             events += "api.query"
             onQuery()
+            failure?.let { throw it }
             return outcome
         }
     }
@@ -557,7 +599,7 @@ class CoordinatorFlowTest {
     private suspend fun assertSkipWroteNothing(h: Harness, initial: ScheduleState) {
         assertEquals("Skip 不得调用 store.update", 0, h.store.updateCalls)
         assertTrue("Skip 不得有写入", h.store.updates.isEmpty())
-        assertTrue("Skip 不得有副作用事件", h.events.isEmpty())
+        assertEquals("Skip 的唯一副作用是重排 alarm，且恰好一次", listOf("alarm.schedule"), h.events)
         assertEquals("Skip 不得出网", 0, h.posts)
         val after = h.store.load()
         assertEquals(initial.lastAttemptAt, after.lastAttemptAt)
@@ -572,6 +614,7 @@ class CoordinatorFlowTest {
         online: Boolean = true,
         outcome: ApiOutcome = successOutcome(),
         hasCredential: Boolean = true,
+        queryFailure: Throwable? = null,
         recordSnapshot: (suspend (com.keke.telecomflow.data.model.DailySnapshot) -> Unit)? = null,
         updateWidgets: (suspend () -> Unit)? = null,
     ): Harness {
@@ -588,7 +631,7 @@ class CoordinatorFlowTest {
         val notifier = RecordingNotifier(events)
         lateinit var harness: Harness
 
-        val api = RecordingApi(events, outcome) {
+        val api = RecordingApi(events, outcome, queryFailure) {
             harness.posts += 1
             harness.stateAtPost = store.load()
         }

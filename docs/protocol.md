@@ -43,6 +43,9 @@ TLS 要求（实测结论，PLAN §4.1）：
 
 - 请求体**只从** `AuthCredential` 取值；`consts` / `clientType` / `userAgent` 在**导入时**已解析为最终有效值，
   运行期请求构造不查任何默认值表（PLAN §5.1）。
+- `user-agent` 头只接受可见 ASCII `0x20–0x7E`；落盘旧凭据若仍含非法值，构造请求时一律回落
+  `ImportDefaults.USER_AGENT`。构造异常按 HTTP 失败参与 `failStreak` / 退避，**不得穿透出** `TelecomApi.query()`。
+  判定唯一实现 `core/HttpHeader`（`isValidValue` / `sanitize`）。
 - `account` 与 `userLoginName` 都是手机号凯撒 +2 的结果，两处必须一致。
 - `timestamp` 固定 `yyyyMMddHHmm00`（14 位，秒位恒 `00`），按 `Asia/Shanghai` 生成，
   **不用设备时区**（中国无夏令时）。
@@ -112,6 +115,9 @@ fun shift(value: String, delta: Int): String =
 | ③ 达量降速 / 不限量 | 只有已用量 + 状态文案 | 解析值 | `null`（未知 ≠ 0） | `null` |
 | ④ 无数值 | 只有标题文案 | `null` | `null` | `null`（整条跳过或保留原文） |
 
+单侧文案（**口径冻结**）：只有 `rightTitleHh`、没有 `leftTitleHh` 的条目归入 ④「不填数值、只保留文案」，
+**不新增**「只有剩余」分支——单侧文案无法确定 used / total，硬填必然编造数值。
+
 单位换算（`FlowParser.parseSizeKb`）：后缀 `KB`/`MB`/`GB`/`TB`/`B`（大小写不敏感），
 1 MB = 1024 KB、1 GB = 1024 MB；无后缀按 KB。文案值只在接口没给 KB 字段时使用；
 两者冲突时**以接口 KB 字段为准**。
@@ -166,16 +172,19 @@ X110 的空 token 实测样例（PLAN §4.2）：
 | `v` | 是 | 必须为整数 `2`；缺失 / 非整数 / 非 2 → 整体拒绝，提示「payload 版本不支持」 |
 | `phone` / `token` / `provinceCode` / `cityCode` | 是 | 缺失 / 空串 / 类型错误 → 整体拒绝，提示具体字段 |
 | `at` | 是 | 必须是带 offset 的 ISO-8601（`OffsetDateTime.parse` 可解）；缺失或非法 → 整体拒绝，**不做"现在"兜底** |
-| `clientType` / `userAgent` | 否 | 缺失属正常路径（用缺省值，不提示）；存在但空串/类型错 → 该项回落缺省并给一条警告 |
+| `clientType` | 否 | 缺失属正常路径（用缺省值，不提示）；存在但空串/类型错 → 该项回落缺省并给一条警告 |
+| `userAgent` | 否 | 缺失属正常路径（用缺省值，不提示）；存在但空串 / 类型错 / **含可见 ASCII `0x20–0x7E` 之外的字符**（换行 / 制表 / 控制符 / 非 ASCII）→ 回落 `ImportDefaults.USER_AGENT` 并给一条警告，其余字段照常导入 |
 | `consts.source` / `consts.sourcePassword` / `consts.shopId` | 否 | 逐子字段独立回落；`consts` 不是对象 → 三项全回落并警告 |
 
 语义（全有或全无）：
 
 - **任一致命项失败** → 整体拒绝，**旧凭据逐字节不变**，不生成 `importId`，不写任何文件。
 - 成功后 `AuthCredential` 内全是最终有效值，并带 App 生成的**新** `importId`（UUID，每次有效导入一个新值）。
-- 导入写盘分两步且**跨文件非原子**：先原子写 `auth.preferences_pb`，再复位
-  `ScheduleState`（`needsReimport`/`reimportPrompted`/`failStreak`/`nextEligibleAt`）并写 `acknowledgedImportId`；
-  两步之间崩溃由启动恢复兜底（见 [architecture.md](architecture.md) §4.1）。
+- 导入写盘是**三步写序**，唯一收口点 `AppGraph.importCredential()`，整体在 `NonCancellable` 中执行
+  （页面退出 / 切 Tab 不中断）：① 原子写 `auth.preferences_pb`；② 复位 `ScheduleState`
+  （`needsReimport`/`reimportPrompted`/`failStreak`/`nextEligibleAt`）并写 `acknowledgedImportId`；
+  ③ 重排 alarm。三步**跨 DataStore 非原子**（不引入跨库事务），中途崩溃由启动恢复兜底
+  （见 [architecture.md](architecture.md) §4.1）。
 
 ## 8. 登录接口（仅电脑端，App 不实现）
 

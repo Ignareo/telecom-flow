@@ -76,10 +76,25 @@ class RefreshCoordinator(
         return RequestOutcome.Accepted
     }
 
-    /** 唯一出网点：Worker / 手动路径都走这里；入参 trigger 来自 Worker inputData。 */
-    suspend fun runOnce(trigger: Trigger): RunReport = runMutex.withLock { runOnceLocked(trigger) }
+    /**
+     * 唯一出网点：Worker / 手动路径都走这里；入参 trigger 来自 Worker inputData。
+     *
+     * 重排 alarm 的唯一执行点（F7）：放在 `finally`，Run / 各 Skip / 异常都恰好重排一次（N9）。
+     * Worker 侧不再额外 `scheduleQuietly()`，否则每轮会多一次 `AlarmManager.set*`
+     * 与一次 `nextAlarmAt` 落盘。
+     */
+    suspend fun runOnce(trigger: Trigger): RunReport = runMutex.withLock {
+        try {
+            runOnceLocked(trigger)
+        } finally {
+            rescheduleAlarm()
+        }
+    }
 
-    /** [runOnce] 的临界区本体：写序与返回语义完全不变，只是被 [runMutex] 串行化。 */
+    /**
+     * [runOnce] 的临界区本体：写序与返回语义完全不变，只是被 [runMutex] 串行化。
+     * 本函数**不**重排 alarm——重排由 [runOnce] 的 `finally` 统一收口。
+     */
     private suspend fun runOnceLocked(trigger: Trigger): RunReport {
         val now = clock.now()
         val credential = credentials.read()
@@ -96,7 +111,7 @@ class RefreshCoordinator(
         // 写序 ①：Run → 同一个 edit 写 lastAttemptAt；写完直接 POST，中间不再过闸（否则被自己的防抖锁死）
         scheduleStore.update { it.copy(lastAttemptAt = now) }
 
-        val report: RunReport = when (val outcome = api.query(cred, now)) {
+        return when (val outcome = api.query(cred, now)) {
             is ApiOutcome.Success -> handleSuccess(cred, outcome, now)
             ApiOutcome.AuthX201, ApiOutcome.AuthX110 -> {
                 handleAuthInvalid()
@@ -105,9 +120,6 @@ class RefreshCoordinator(
             is ApiOutcome.HttpError -> handleFailure(now, outcome.message)
             is ApiOutcome.ParseError -> handleFailure(now, outcome.message)
         }
-
-        rescheduleAlarm()   // 成功或失败都先落 ScheduleState，再重算 alarm
-        return report
     }
 
     private suspend fun handleSuccess(

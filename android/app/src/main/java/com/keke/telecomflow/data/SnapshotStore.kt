@@ -121,20 +121,30 @@ class SnapshotStore(
         runCatching { AppJson.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
     }
 
+    /**
+     * 落盘快照并返回判定结果。
+     *
+     * `SnapshotUpdate.Unchanged`（同日重复 / 日期回拨）**不改** `KEY_SNAPSHOTS`：跳过序列化与赋值（F9），
+     * 只返回判定结果。是否产生磁盘写由 DataStore 内部相等判定决定，本类不承诺零磁盘写。
+     * `Appended` / `Reset` 保持原逻辑（写入整条缓冲）。
+     */
     suspend fun record(snapshot: DailySnapshot): SnapshotUpdate = withContext(io) {
         var applied: SnapshotUpdate = SnapshotUpdate.Unchanged
         dataStore.edit { prefs ->
             val buffer = prefs[KEY_SNAPSHOTS]?.let {
                 runCatching { AppJson.decodeFromString(serializer, it) }.getOrDefault(emptyList())
             } ?: emptyList()
-            val update = SnapshotRules.update(buffer, snapshot)
-            applied = update
-            val next = when (update) {
-                SnapshotUpdate.Unchanged -> buffer
-                is SnapshotUpdate.Appended -> update.snapshots
-                is SnapshotUpdate.Reset -> update.snapshots
+            when (val update = SnapshotRules.update(buffer, snapshot)) {
+                SnapshotUpdate.Unchanged -> applied = update   // 键值保持原样（不编码、不赋值）
+                is SnapshotUpdate.Appended -> {
+                    applied = update
+                    prefs[KEY_SNAPSHOTS] = AppJson.encodeToString(serializer, update.snapshots)
+                }
+                is SnapshotUpdate.Reset -> {
+                    applied = update
+                    prefs[KEY_SNAPSHOTS] = AppJson.encodeToString(serializer, update.snapshots)
+                }
             }
-            prefs[KEY_SNAPSHOTS] = AppJson.encodeToString(serializer, next)
         }
         applied
     }

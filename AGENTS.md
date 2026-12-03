@@ -109,9 +109,10 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
 | 闸门 / 退避 / 协调器 / Worker | `gate.RefreshGateTest`、`worker.CoordinatorFlowTest`、`worker.BackoffTest`、`worker.WorkEnqueuerPolicyTest` |
 | alarm / 候选时刻 / 静默期 | `alarm.AlarmCandidateTest`，真机 `dumpsys alarm` 对账 |
 | 解析 / payload / 模型 | `data.FlowParserTest`、`data.PayloadParserTest`、`data.FlowSummaryCompatTest` |
+| 凭据 / 导入写序 / UA 校验 | `data.AuthStoreTest`、`data.PayloadParserTest`、`core.HttpHeaderTest`、`data.ScheduleStateStoreTest`、`ui.ImportScreenTest` |
 | 快照 / 趋势 | `data.SnapshotStoreTest` |
 | 计算 / 文案 / 格式化 | `plan.PlanCalculatorTest`、`ui.FormatTest` |
-| 通知 / 设置跳转 | `notify.NotifyActionTest` + 真机 `device.NotifyPermissionTest`、`device.SettingsEntryTest` |
+| 通知 / 设置跳转 | `notify.NotifyActionTest`、`ui.NotificationPromptTest` + 真机 `device.NotifyPermissionTest`、`device.SettingsEntryTest` |
 | 缓存开关 | `cache.RawCacheTest`；releaseLike 真机 `run-as` 断言文件不存在（N6） |
 | 构建 / 依赖 / 体积 | `assembleRelease` + `tools/check_size.sh`（阈值 6291456 字节） |
 

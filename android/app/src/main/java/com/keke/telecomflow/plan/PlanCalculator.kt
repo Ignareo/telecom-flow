@@ -3,10 +3,11 @@ package com.keke.telecomflow.plan
 import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.ui.flowText
+import com.keke.telecomflow.ui.pctText
+import com.keke.telecomflow.ui.signedPctText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -53,6 +54,7 @@ data class PlanStatus(
 sealed interface ForecastState {
     data object NoTotal : ForecastState          // 「数据不完整，暂不预测」
     data object Metered : ForecastState          // 「按量计费/不限量，无预测」
+    data object Exhausted : ForecastState        // 「本月通用流量已用尽」（已超量或剩余为 0）
     data object TooEarly : ForecastState         // 「本月初，暂不预测」
     data object MonthAlmostOver : ForecastState  // 「本月剩余不足半天」
     data class Value(
@@ -103,6 +105,9 @@ object PlanCalculator {
         if (used == null || balance == null) return ForecastState.NoTotal
         if (total == null) return ForecastState.NoTotal        // 缺字段 ≠ 0：不预测，不说「按量」
         if (total == 0L) return ForecastState.Metered          // 接口明确给 0 才走「按量/不限量」
+        // 已用尽优先于所有日期类预测（F11）：已超量，或剩余为 0/负 → 不能说「预计明天用尽」
+        if (summary.commonOverKb != null && summary.commonOverKb > 0L) return ForecastState.Exhausted
+        if (balance <= 0L) return ForecastState.Exhausted
         val remain = remainDays(elapsedDays, daysInMonth)
         if (remain < MIN_REMAIN_DAYS) return ForecastState.MonthAlmostOver
         if (elapsedDays < MIN_ELAPSED_DAYS_FOR_FORECAST) return ForecastState.TooEarly
@@ -142,10 +147,8 @@ object PlanCalculator {
         if (summary == null || status == null) return "—"
         val total = summary.commonTotalKb
         if (total == null || total == 0L) return "—"
-        // Locale.ROOT：非英语区域（如德语）也必须是点号小数，避免 "9,0%"
-        val pct = status.usagePct?.let { "%.0f%%".format(Locale.ROOT, it * 100) } ?: "—"
-        val deviation = status.deviation?.let { "%+.1f%%".format(Locale.ROOT, it * 100) } ?: "—"
-        return "已用 $pct · 偏差 $deviation"
+        // 口径唯一实现在 ui/Format.kt：整数百分比 / 带符号一位小数，本函数只做拼接
+        return "已用 ${status.usagePct.pctText()} · 偏差 ${status.deviation.signedPctText()}"
     }
 
     /** 显示口径唯一实现见 `ui/Format.kt#flowText`（PLAN §9 v1.5：GB/MB 自适应、无空格）。 */
@@ -157,6 +160,7 @@ object PlanCalculator {
     fun forecastText(forecast: ForecastState?): String = when (forecast) {
         null, ForecastState.NoTotal -> "数据不完整，暂不预测"
         ForecastState.Metered -> "按量计费/不限量，无预测"
+        ForecastState.Exhausted -> "本月通用流量已用尽"
         ForecastState.TooEarly -> "本月初，暂不预测"
         ForecastState.MonthAlmostOver -> "本月剩余不足半天"
         is ForecastState.Value -> forecast.exhaustDate?.let { date ->

@@ -65,20 +65,24 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 |---|---|
 | `core.ShiftTest` | 凯撒 +2 编码/解码、长度、8 个 `2`、空串 |
 | `core.TimestampTest` | 14 位 `yyyyMMddHHmm00`、秒位恒 0、CN 时区固定 +08:00 |
+| `core.HttpHeaderTest` | UA 可见 ASCII（11 例）：`0x20–0x7E` 边界、控制符 / 制表 / 非 ASCII 拒绝、`sanitize` 回落、默认 UA 自身合法、真实 `query()` 非法 UA 不抛穿透 |
 | `gate.RefreshGateTest` | 闸门 6 个 Reason 全覆盖、顺序、纯函数不写状态、首装 null、时钟回拨、MANUAL 例外 |
 | `worker.BackoffTest` | 1×/2×/4× 上限、`onSuccess` 清退避、X201 不计数并退出退避 |
-| `worker.CoordinatorFlowTest` | 初判 vs 权威判定、Skip 零写、写序（attempt→POST→success→summary）、快照与组件顺序、X201 只提示一次 |
+| `worker.CoordinatorFlowTest` | 初判 vs 权威判定、Skip 零写、写序（attempt→POST→success→summary）、快照与组件顺序、X201 只提示一次；**重排单点**：Run / Skip / API 抛异常都恰好重排一次，接收器两段预算 ≤ `goAsync` 边界 |
 | `worker.WorkEnqueuerPolicyTest` | `MANUAL`=APPEND_OR_REPLACE、其余 KEEP、unique 名、periodic 15 分钟下限、trigger 往返 |
 | `alarm.AlarmCandidateTest` | 候选时刻取更晚门槛、静默期推到 07:00、`MIN_ALARM_LEAD` 下界 |
 | `data.FlowParserTest` | 四分支、字符串数值、空串≠0、缺节点 null、语音通用/专用、欠费回落 |
-| `data.PayloadParserTest` | `v` 缺失/非 2/字符串、必填缺失、`at` 无 offset、可选字段回落、`importId` 每次新值 |
-| `data.ScheduleStateStoreTest` | 启动恢复幂等、`markAuthCorrupted`、同/新 `importId` 行为、字段往返 |
-| `data.SnapshotStoreTest` | first-of-day 不可变、跨月清空、套餐变更、31 条上限、趋势判定 |
+| `data.PayloadParserTest` | `v` 缺失/非 2/字符串、必填缺失、`at` 无 offset、可选字段回落、`importId` 每次新值；`userAgent` 非法（换行 / 制表 / 控制符 / 非 ASCII / 空串）回落默认值并带 warning |
+| `data.ScheduleStateStoreTest` | 启动恢复幂等、`markAuthCorrupted`、同/新 `importId` 行为、字段往返；`onCredentialImported()` 失效进程内标志后 `load()` 不再短路、`notificationPermissionAsked` 往返 |
+| `data.AuthStoreTest` | 密文结构损坏（11 例）：AES-GCM 打包/解包逐字节往返、空 IV / 截断密文 / 非法 Base64 → `read()` 返回 null 且清凭据 + `needsReimport`（N7 后台分支） |
+| `data.SnapshotStoreTest` | first-of-day 不可变、跨月清空、套餐变更、31 条上限、趋势判定；`SnapshotUpdate.Unchanged` 时不改键值（`daily.preferences_pb` 字节逐字节不变、内存缓冲仍是原值） |
 | `data.FlowSummaryCompatTest` | 旧 JSON（缺新字段）解码为 null、新字段往返 |
-| `plan.PlanCalculatorTest` | 等级优先级、阈值边界、`total` null/0 分流、预测分支、文案用 v1.5 口径 |
-| `ui.FormatTest` | GB/MB 边界、0 → `0GB`、null → `—`、金额去尾零、分钟无空格、陈旧度桶 |
+| `plan.PlanCalculatorTest` | 等级优先级、阈值边界、`total` null/0 分流、预测分支、文案用 v1.5 口径；`ForecastState.Exhausted` 优先于日期类分支、判定顺序 |
+| `ui.FormatTest` | GB/MB 边界、0 → `0GB`、null → `—`、金额去尾零、分钟无空格、陈旧度桶、`pctText` / `signedPctText` / `smsText` / `detailLine` |
+| `ui.NotificationPromptTest` | 权限门矩阵（6 例）：五条件全满足才请求；状态未加载 / 无成功数据 / 已授权 / 开关关 / 已问过 → 一律不请求 |
+| `ui.ImportScreenTest` | 剪贴板安全清理（3 例）：`SecurityException` / 运行时异常 / 系统服务不可用都不覆盖「导入成功」文案 |
 | `cache.RawCacheTest` | 禁用/空串不写、覆盖写、不可写不抛且无 `.tmp` 残留 |
-| `notify.NotifyActionTest` | 通知三态（关 / 开且有权限 / 开但被拒） |
+| `notify.NotifyActionTest` | 通知三态（关 / 开且有权限 / 开但被拒）；`cancelIdsFor` 撤销 id：`SHOW` → 只撤 `1002`，`CANCEL` / 权限被拒 → 撤 `1001` + `1002` |
 | `net.ConnectivityDispatcherTest` | 回连抖动只请求一次、异常不卡死在途标志 |
 | `data.RealApiProbeTest` | 真实响应 → 与首页格式化一致（默认 skip） |
 
@@ -117,7 +121,19 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | S16 | 无效导入原子拒绝 | `auth.preferences_pb` sha256 前后一致 |
 | S17 | 早触发 ≤5s 不判 TOO_SOON；回拨不锁死；重排 ≥30s | 单测三例 + `dumpsys alarm` 单条 |
 
-### 5.2 负向断言 N1–N13（`PLAN.md` §15.2 全表）
+### 5.2 契约加固项断言（凭据 / 导入 / 权限 / UA / 通知 / 重排 / 快照）
+
+| 契约项 | 断言（落在状态上） | 对应测试 |
+|---|---|---|
+| 凭据损坏 | 坏密文 / 截断 / 非法 Base64 → `AuthStore.read()` 返回 null、auth 文件被清、`needsReimport = true`、`failStreak = 0`，不崩溃（N7） | `data.AuthStoreTest` |
+| 导入写序 | 三步（auth → schedule 复位 + `acknowledgedImportId` → 重排）在 `NonCancellable` 中完成；写序中断后 `load()` 仍以新 `importId` 复位 | `data.ScheduleStateStoreTest`、`data.PayloadParserTest` |
+| 权限门 | 五条件全部成立才请求；申请前先置 `notificationPermissionAsked`（会话内内存标志立即生效、异步落盘，跨进程去重读持久化字段而非 `rememberSaveable`） | `ui.NotificationPromptTest` |
+| UA 校验 | 非法 `userAgent` 导入时回落默认值；旧凭据非法值在请求构造时同样回落，异常不穿透 `TelecomApi.query()` | `core.HttpHeaderTest`、`data.PayloadParserTest` |
+| 通知撤销 | `SHOW` 只撤 `1002`；`CANCEL` / 权限被拒撤 `1001` + `1002` | `notify.NotifyActionTest` |
+| 重排单点 | 一次 `runOnce()` 恰好一次 `set*`；`Run` / 各 `Skip` / API 抛异常三条路径都覆盖；`RefreshWorker` 不重复重排；`RECEIVER_BUDGET_MS + RESCHEDULE_BUDGET_MS ≤ 10 000` | `worker.CoordinatorFlowTest` |
+| 快照零写 | `SnapshotUpdate.Unchanged` 不改键值（文件字节逐字节不变、缓冲原值保留）；不把"字节未变"推广成"任何路径都零磁盘写" | `data.SnapshotStoreTest` |
+
+### 5.3 负向断言 N1–N13（`PLAN.md` §15.2 全表）
 
 | 编号 | 断言（要点） |
 |---|---|

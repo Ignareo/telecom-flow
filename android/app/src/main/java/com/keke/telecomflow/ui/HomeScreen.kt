@@ -188,11 +188,7 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(detail.title, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "${detail.leftTitle.ifBlank { "—" }} ${detail.leftTitleHh.orEmpty()} ／ " +
-                                "${detail.rightTitle.ifBlank { "—" }} ${detail.rightTitleHh.orEmpty()}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        Text(detail.detailLine(), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -223,10 +219,12 @@ private fun Banner(text: String, actionLabel: String?, onAction: (() -> Unit)?) 
 }
 
 /**
- * 主卡片（PLAN §9 / §11.2）：剩余通用流量大字 + 环形进度 + 「距月底 x天 · 日均可用 y」+ 状态标签。
+ * 主卡片（PLAN §9 / §11.2）：剩余通用流量大字 + 环形进度 + 「距月底 x天 · 日均可用 y」+ 状态标签，
+ * 以及余额原值 / 短信剩余 / 套餐总量 / 专用流量 / 欠费 / 专用语音 / 号码等原值行（F12）。
  *
  * 派生量（进度环 / 日均可用）在 `commonTotalKb` 为 `null` 或 `0` 时不画环、显示「—」（N5 / N10）；
  * 原值（剩余流量）按接口原样展示，`null` 显示「—」。颜色只是辅助，状态文字标签必须同时存在。
+ * 所有格式化都走 `ui/Format.kt`，本组件不做数值格式化（PLAN §9）。
  */
 @Composable
 private fun MainCard(summary: FlowSummary?, now: Instant) {
@@ -302,6 +300,24 @@ private fun MainCard(summary: FlowSummary?, now: Instant) {
             )
             Text(
                 text = "当前欠费 ${summary?.arrearYuan.yuanText()}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "账户余额 ${summary?.balanceYuan.yuanText()}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "短信剩余 ${summary?.smsLeft.smsText()}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "套餐总量 已用 ${summary?.totalAmountUsedKb.gbText()} / " +
+                    "总量 ${summary?.totalAmountTotalKb.gbText()}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "专用流量 已用 ${summary?.specialUsedKb.gbText()} / " +
+                    "剩余 ${summary?.specialBalanceKb.gbText()}",
                 style = MaterialTheme.typography.bodyMedium,
             )
             summary?.voiceDedicatedBalanceMin?.let {

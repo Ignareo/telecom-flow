@@ -1,8 +1,11 @@
 package com.keke.telecomflow.ui
 
+import com.keke.telecomflow.data.model.FlowItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.Instant
+import java.util.Locale
 
 /**
  * 显示层规格（PLAN §9，与官方小程序同屏文案一致）：数值与单位之间无空格，
@@ -120,6 +123,63 @@ class FormatTest {
         assertEquals("100%", 1.0.pctText())
         assertEquals("0%", 0.0.pctText())
         assertEquals("—", (null as Double?).pctText())
+    }
+
+    @Test
+    fun signedPercent_hasSignAndOneDecimal() {
+        // 正值带 +、零带 +、负值带 -；一位小数、点号小数点（Locale.ROOT）
+        assertEquals("+8.5%", 0.085.signedPctText())
+        assertEquals("+0.0%", 0.0.signedPctText())
+        assertEquals("-2.0%", (-0.02).signedPctText())
+        assertEquals("+15.0%", 0.15.signedPctText())
+        assertEquals("+100.0%", 1.0.signedPctText())
+        assertEquals("—", (null as Double?).signedPctText())
+    }
+
+    @Test
+    fun signedPercent_keepsDotDecimalUnderGermanLocale() {
+        val original = Locale.getDefault()
+        Locale.setDefault(Locale.GERMANY)   // 德语区域用逗号做小数点：不得渗进文案
+        try {
+            assertEquals("+8.5%", 0.085.signedPctText())
+            assertEquals("-2.0%", (-0.02).signedPctText())
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    // ---- 短信 ----
+    @Test
+    fun smsLeft_nullMeansOperatorDidNotProvide() {
+        assertEquals("运营商未提供", (null as Int?).smsText())
+        assertEquals("100条", 100.smsText())
+        assertEquals("0条", 0.smsText())
+    }
+
+    // ---- 流量包明细（F12：rightTitleEnd 有则追加、无则不留多余空格） ----
+    private fun item(rightTitleEnd: String?): FlowItem = FlowItem(
+        title = "国内通用流量",
+        leftTitle = "已用",
+        leftTitleHh = "7.23GB",
+        rightTitle = "剩余",
+        rightTitleHh = "77.30GB",
+        rightTitleEnd = rightTitleEnd,
+        usedKb = 7_577_570L,
+        balanceKb = 81_056_859L,
+        totalKb = 88_634_429L,
+    )
+
+    @Test
+    fun detailLine_appendsRightTitleEndWhenPresent() {
+        assertEquals("已用 7.23GB ／ 剩余 77.30GB/84.53GB", item("/84.53GB").detailLine())
+    }
+
+    @Test
+    fun detailLine_withoutRightTitleEnd_hasNoTrailingSpaceNorNullLiteral() {
+        val line = item(null).detailLine()
+        assertEquals("已用 7.23GB ／ 剩余 77.30GB", line)
+        assertEquals(line, line.trimEnd())            // 不得留尾随空格
+        assertFalse(line.contains("null"))
     }
 
     // ---- 陈旧度 ----

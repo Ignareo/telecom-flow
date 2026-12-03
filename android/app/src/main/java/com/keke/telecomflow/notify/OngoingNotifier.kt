@@ -11,7 +11,6 @@ import android.graphics.drawable.Icon
 import android.util.Log
 import com.keke.telecomflow.MainActivity
 import com.keke.telecomflow.alarm.ManualRefreshReceiver
-import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.ui.agoText
 import com.keke.telecomflow.ui.gbText
@@ -64,7 +63,9 @@ class OngoingNotifier(private val context: Context) : RefreshNotifier {
                 ).build(),
             )
             .build()
-        manager?.notify(Consts.NOTIFICATION_ID, notification)
+        manager?.notify(NotificationIds.ONGOING, notification)
+        // 常驻通知重建成功 → 撤掉可能滞留的「token 已失效」提示（否则 1002 长期不退）
+        cancelAll(cancelIdsFor(NotifyAction.SHOW))
     }
 
     override fun showReimportEntry() {
@@ -94,11 +95,19 @@ class OngoingNotifier(private val context: Context) : RefreshNotifier {
                 ).build(),
             )
             .build()
-        manager?.notify(REIMPORT_NOTIFICATION_ID, notification)
+        manager?.notify(NotificationIds.REIMPORT, notification)
     }
 
     override fun cancel() {
-        manager?.cancel(Consts.NOTIFICATION_ID)
+        // 关闭开关 / 权限被拒：常驻通知与重导入提示都要清掉（S2 / N2）
+        cancelAll(cancelIdsFor(NotifyAction.CANCEL))
+    }
+
+    /** 撤销集合只由 [cancelIdsFor] 决定，这里只做 Android 侧的薄调用。 */
+    private fun cancelAll(ids: List<Int>) {
+        for (id in ids) {
+            manager?.cancel(id)
+        }
     }
 
     /** 降级路径：只在 App 内提示，不反复弹窗、不后台调权限（PLAN §7.6）。 */
@@ -129,7 +138,6 @@ class OngoingNotifier(private val context: Context) : RefreshNotifier {
 
     private companion object {
         const val CHANNEL_ID = "flow_ongoing"
-        const val REIMPORT_NOTIFICATION_ID = 1002
         const val TAG = "OngoingNotifier"
     }
 }

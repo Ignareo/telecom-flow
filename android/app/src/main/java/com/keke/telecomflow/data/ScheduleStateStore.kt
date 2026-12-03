@@ -31,6 +31,15 @@ interface ScheduleStateRepository {
 
     /** Keystore 解密失败时的复位；不走恢复互斥锁，见类注释。返回复位后的状态便于调用方断言。 */
     suspend fun markAuthCorrupted(): ScheduleState
+
+    /**
+     * 有效导入后的复位与 ack（PLAN §5.5 第 3 步 / §8）。
+     *
+     * 默认实现只是普通 [update]，供测试替身（`CoordinatorFlowTest` 的假 store）零改动实现；
+     * 真实实现见 [ScheduleStateStore.onCredentialImported]，额外负责让进程内恢复短路标志失效。
+     */
+    suspend fun onCredentialImported(importId: String): ScheduleState =
+        update { it.resetAfterImport(importId) }
 }
 
 /**
@@ -42,6 +51,10 @@ interface ScheduleStateRepository {
  * `markAuthCorrupted()` 刻意绕过该 Mutex：它由 AuthStore.read() 的损坏分支回调，
  * 而 read() 本身可能正被 recoverIfNeeded() 调用，走同一把锁会自锁。它只做一次
  * DataStore 事务（DataStore 自带串行化），语义与恢复一致。
+ *
+ * 锁序：`recoveryMutex` → `AuthStore.mutex`（`credentialImportId()` 内部取后者）；
+ * 反向路径不存在（[markAuthCorrupted] 不取 `recoveryMutex`，[onCredentialImported]
+ * 直接用入参 importId、不回调 `credentialImportId()`），因此不会成环。
  */
 class ScheduleStateStore(
     private val dataStore: DataStore<Preferences>,
@@ -93,6 +106,37 @@ class ScheduleStateStore(
         next ?: read()
     }
 
+    /**
+     * 有效导入后的复位与 ack（PLAN §5.5 第 3 步 / §8），**导入收尾的权威写点**。
+     *
+     * 语义：先让进程内短路标志失效 → 原子落盘 `resetAfterImport(importId)`（含 ack）→ 置真。
+     *
+     * 为什么必须让标志失效：`recoverIfNeeded()` 的 `recovered` 是进程内一次性短路。
+     * 导入时若 auth 已换成新 importId 而这里的复位没跑成（页面 scope 被取消 / 落盘失败），
+     * 标志仍是 true，本进程内后续所有 `load()` / `recoverIfNeeded()` 都不再对账，
+     * `needsReimport` 会一直卡到进程重启。先失效 + 成功后才置真，保证：
+     *
+     * - 落盘成功：后续 `load()` 直接读盘，不再重复解密/重复复位（N12 短路语义不变）；
+     * - 落盘失败或取消：`recovered` 保持 false，下一次 `load()` / `recoverIfNeeded()`
+     *   会重新对账并自愈；异常照常上抛，让调用方把「导入失败」显示出来。
+     *
+     * 持 `recoveryMutex` 是为了与并发的 `recoverIfNeeded()` 串行，避免恢复线程拿着旧
+     * importId 把刚落盘的新 ack 覆盖回旧值。锁序见类注释；这里不调 `credentialImportId()`。
+     */
+    override suspend fun onCredentialImported(importId: String): ScheduleState = withContext(io) {
+        recoveryMutex.withLock {
+            recovered.set(false)
+            var next: ScheduleState? = null
+            dataStore.edit { prefs ->
+                val value = read(prefs).resetAfterImport(importId)
+                write(prefs, value)
+                next = value
+            }
+            recovered.set(true)
+            next ?: read()
+        }
+    }
+
     override suspend fun markAuthCorrupted(): ScheduleState = withContext(io) {
         var next: ScheduleState? = null
         dataStore.edit { prefs ->
@@ -118,6 +162,7 @@ class ScheduleStateStore(
         quietHoursEnabled = prefs[KEY_QUIET_ENABLED] ?: true,
         notificationsEnabled = prefs[KEY_NOTIFY_ENABLED] ?: true,
         exactAlarmEnabled = prefs[KEY_EXACT_ENABLED] ?: false,
+        notificationPermissionAsked = prefs[KEY_NOTIFY_PERMISSION_ASKED] ?: false,
     )
 
     /** 坏时间戳（手改 / 旧版本 / 磁盘损坏）按「缺失」处理：返回 null，不让整个状态机崩在解析上。 */
@@ -142,6 +187,7 @@ class ScheduleStateStore(
         prefs[KEY_QUIET_ENABLED] = state.quietHoursEnabled
         prefs[KEY_NOTIFY_ENABLED] = state.notificationsEnabled
         prefs[KEY_EXACT_ENABLED] = state.exactAlarmEnabled
+        prefs[KEY_NOTIFY_PERMISSION_ASKED] = state.notificationPermissionAsked
     }
 
     private fun MutablePreferences.putOrRemove(key: Preferences.Key<String>, value: String?) {
@@ -162,5 +208,6 @@ class ScheduleStateStore(
         val KEY_QUIET_ENABLED = booleanPreferencesKey("quietHoursEnabled")
         val KEY_NOTIFY_ENABLED = booleanPreferencesKey("notificationsEnabled")
         val KEY_EXACT_ENABLED = booleanPreferencesKey("exactAlarmEnabled")
+        val KEY_NOTIFY_PERMISSION_ASKED = booleanPreferencesKey("notificationPermissionAsked")
     }
 }

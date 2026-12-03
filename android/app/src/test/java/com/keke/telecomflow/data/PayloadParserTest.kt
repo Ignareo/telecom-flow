@@ -1,5 +1,6 @@
 package com.keke.telecomflow.data
 
+import com.keke.telecomflow.core.HttpHeader
 import com.keke.telecomflow.data.model.ImportDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -159,5 +160,63 @@ class PayloadParserTest {
         assertEquals(first.credential.token, second.credential.token)
         assertNotEquals(first.credential.importId, second.credential.importId)
         assertEquals(now.plusSeconds(60), second.credential.importedAt)
+    }
+
+    // ---- F5：userAgent 只允许可见 ASCII 0x20..0x7E，非法回落默认值（header 校验前置） ----
+
+    /** 把 userAgent 以**已转义**的 JSON 字面量注入，避免裸控制字符造成 JSON 本身不合法。 */
+    private fun jsonWithUserAgent(literal: String): String =
+        validJson().replaceFirst("{", "{\n  \"userAgent\": $literal,")
+
+    @Test
+    fun userAgent_visibleAscii_isKeptVerbatimWithoutWarning() {
+        // 空格 / % / ( / ) / / / ; 都在 0x20..0x7E 内，必须原样保留
+        val ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"
+        val ok = PayloadParser.parse(jsonWithUserAgent("\"$ua\""), now) as ImportResult.Ok
+        assertEquals(ua, ok.credential.userAgent)
+        assertTrue("合法 UA 不应产生警告", ok.warnings.isEmpty())
+    }
+
+    @Test
+    fun userAgent_defaultIsItselfValid() {
+        // 缺失 → 默认值，且默认值本身必须能过 header 校验（否则回落无意义）
+        val ok = PayloadParser.parse(validJson(), now) as ImportResult.Ok
+        assertEquals(ImportDefaults.USER_AGENT, ok.credential.userAgent)
+        assertTrue(HttpHeader.isValidValue(ok.credential.userAgent))
+    }
+
+    @Test
+    fun userAgent_emptyString_stillWarnsOnceAndFallsBack() {
+        // 既有行为不得回退：空串 → 默认值 + 恰好一条 warning
+        val ok = PayloadParser.parse(jsonWithUserAgent("\"\""), now) as ImportResult.Ok
+        assertEquals(ImportDefaults.USER_AGENT, ok.credential.userAgent)
+        assertEquals(1, ok.warnings.size)
+    }
+
+    @Test
+    fun userAgent_wrongType_stillWarnsOnceAndFallsBack() {
+        // 既有行为不得回退：非字符串（数字）→ 默认值 + 恰好一条 warning
+        val ok = PayloadParser.parse(jsonWithUserAgent("42"), now) as ImportResult.Ok
+        assertEquals(ImportDefaults.USER_AGENT, ok.credential.userAgent)
+        assertEquals(1, ok.warnings.size)
+    }
+
+    @Test
+    fun userAgent_illegalChars_fallBackWithSingleWarning() {
+        val cases = listOf(
+            "\"a\\nb\"" to "换行 0x0A",
+            "\"a\\tb\"" to "制表符 0x09",
+            "\"a\\rb\"" to "回车 0x0D",
+            "\"a\\u0000b\"" to "NUL 0x00",
+            "\"a\\u001fb\"" to "0x1F",
+            "\"a\\u007fb\"" to "DEL 0x7F",
+            "\"P216010901\\u4e2d\\u6587\"" to "非 ASCII 中文",
+        )
+        for ((literal, label) in cases) {
+            val ok = PayloadParser.parse(jsonWithUserAgent(literal), now) as ImportResult.Ok
+            assertEquals("$label：UA 必须回落默认值", ImportDefaults.USER_AGENT, ok.credential.userAgent)
+            assertEquals("$label：非法 UA 只应有一条 warning", 1, ok.warnings.size)
+            assertTrue("$label：落盘的 UA 必须合法", HttpHeader.isValidValue(ok.credential.userAgent))
+        }
     }
 }

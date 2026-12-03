@@ -1,11 +1,23 @@
 package com.keke.telecomflow.data
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.DailySnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -13,10 +25,21 @@ import java.time.LocalDate
 /**
  * §3.6 快照规则：first-of-day 不可变、跨月清空、套餐变更清空、31 条裁剪、趋势门槛。
  *
- * 断言都落在**规则函数的返回值**上（Unchanged / Appended / Reset + 缓冲内容），
- * 这样 `SnapshotStore.record()` 只是把同一份结果落盘，不需要真 DataStore 也能证明语义。
+ * 规则断言落在 [SnapshotRules.update] 的返回值上；`record()` 的落盘断言走真实
+ * `PreferenceDataStoreFactory`，落在 `daily.preferences_pb` 的**字节**与 mtime 上（F9）。
  */
 class SnapshotStoreTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private var scope: CoroutineScope? = null
+    private lateinit var file: File
+
+    @After
+    fun tearDown() {
+        scope?.let { active -> runBlocking { active.coroutineContext[Job]?.cancelAndJoin() } }
+    }
 
     private val day = LocalDate.of(2026, 12, 2)
     private val at: Instant = Instant.parse("2026-12-02T04:05:06Z")
@@ -182,5 +205,95 @@ class SnapshotStoreTest {
     fun trend_zeroDelta_insufficient() {
         val flat = series(0L)
         assertEquals(TrendLevel.INSUFFICIENT, SnapshotRules.trendWarning(flat, 1_000_000.0).level)
+    }
+
+    // ---- F9：Unchanged 不改键值（落在真实 preferences_pb 字节与 mtime 上） ----
+
+    @Test
+    fun record_secondSameDay_returnsUnchanged_andKeepsFileBytesAndMtime() = runBlocking {
+        val store = newStore()
+        val first = snap()
+        assertEquals(SnapshotUpdate.Appended(listOf(first)), store.record(first))
+
+        val bytesBefore = file.readBytes()
+        val mtimeBefore = file.lastModified()
+        assertTrue("首次 record 必须真的落盘", bytesBefore.isNotEmpty())
+
+        Thread.sleep(40)   // 让「未发生写」可以从 mtime 上观测出来
+        val second = snap(used = 99_999_999L, balance = 1L, at = at.plusSeconds(1))
+
+        assertEquals(SnapshotUpdate.Unchanged, store.record(second))
+
+        // 执行前后状态断言：文件字节逐字节相同、mtime 未被改写、内存缓冲仍是 first-of-day 原值
+        assertArrayEquals(bytesBefore, file.readBytes())
+        assertEquals(mtimeBefore, file.lastModified())
+        assertEquals(listOf(first), store.read())
+    }
+
+    @Test
+    fun record_nextDay_appends_andRewritesFile() = runBlocking {
+        val store = newStore()
+        val first = snap()
+        store.record(first)
+        val bytesBefore = file.readBytes()
+
+        val second = snap(date = day.plusDays(1), used = 7_100_000L, at = at.plus(Duration.ofDays(1)))
+        val update = store.record(second)
+
+        assertTrue(update is SnapshotUpdate.Appended)
+        assertEquals(listOf(first, second), (update as SnapshotUpdate.Appended).snapshots)
+        assertFalse("正常追加必须改写文件（防止把正常写也跳过）", bytesBefore.contentEquals(file.readBytes()))
+        assertEquals(listOf(first, second), store.read())
+    }
+
+    @Test
+    fun record_crossMonth_resets_andRewritesFile() = runBlocking {
+        val store = newStore()
+        val monthEnd = snap(date = LocalDate.of(2026, 11, 30), at = Instant.parse("2026-11-30T04:05:06Z"))
+        store.record(monthEnd)
+        val bytesBefore = file.readBytes()
+
+        val firstOfNext = snap(date = LocalDate.of(2026, 12, 1), at = Instant.parse("2026-12-01T00:30:00Z"))
+        val update = store.record(firstOfNext)
+
+        assertTrue(update is SnapshotUpdate.Reset)
+        update as SnapshotUpdate.Reset
+        assertEquals(ResetReason.CROSS_MONTH, update.reason)
+        assertEquals(listOf(firstOfNext), update.snapshots)
+        assertFalse("跨月重置必须改写文件", bytesBefore.contentEquals(file.readBytes()))
+        assertEquals(listOf(firstOfNext), store.read())
+    }
+
+    @Test
+    fun record_planChanged_resets_andRewritesFile() = runBlocking {
+        val store = newStore()
+        val previous = snap(date = day, used = 7_000_000L, balance = 80_000_000L)
+        store.record(previous)
+        val bytesBefore = file.readBytes()
+
+        // 余额跳增 > 1024 KB 且用量未下降 → 套餐变更（同 SnapshotRules 口径）
+        val changed = snap(
+            date = day.plusDays(1),
+            used = 7_000_000L,
+            balance = 80_002_000L,
+            at = at.plus(Duration.ofDays(1)),
+        )
+        val update = store.record(changed)
+
+        assertTrue(update is SnapshotUpdate.Reset)
+        update as SnapshotUpdate.Reset
+        assertEquals(ResetReason.PLAN_CHANGED, update.reason)
+        assertEquals(listOf(changed), update.snapshots)
+        assertFalse("套餐变更重置必须改写文件", bytesBefore.contentEquals(file.readBytes()))
+        assertEquals(listOf(changed), store.read())
+    }
+
+    /** 真实 DataStore：断言落在 `daily.preferences_pb` 上，而不是被包装函数自己的返回值。 */
+    private fun newStore(): SnapshotStore {
+        val active = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = active
+        file = File(folder.newFolder(), "daily.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = active, produceFile = { file })
+        return SnapshotStore(dataStore = dataStore)
     }
 }

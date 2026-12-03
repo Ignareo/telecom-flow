@@ -1,6 +1,6 @@
 # 电信流量助手（Android 原生）—— 项目计划
 
-> 版本 **v1.5** · 2026-12-02 · 修订明细见 §18（短表）
+> 版本 **v1.6** · 2026-12-03 · 修订明细见 §18（短表）
 > 目标设备：Android 17 / vivo OriginOS（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
 > 调度前提：全链路不使用前台服务（FGS = 0），刷新由 alarm + WorkManager 驱动（§7.2）
@@ -216,9 +216,20 @@ App 端不实现登录，只消费导出的结果。
 | `v` 缺失 / 非整数 / ≠ 2 | 整体拒绝，提示「payload 版本不支持」，不猜测解析 |
 | 可选字段缺失 | 属正常路径：解析为 §5.1 默认值后写入有效值 |
 | 可选字段存在但空串 / 类型错误 | 仅该项回落默认值并逐项提示，其余字段照常导入 |
+| `userAgent` 存在但非法 | 可见 ASCII 之外（换行 / 制表 / 控制符 / 非 ASCII）或空串 → 按「可选字段非法」处理：`warning` + 回落 `ImportDefaults.USER_AGENT`，其余字段照常导入。判定唯一实现是 `core/HttpHeader`（`isValidValue` / `sanitize`，区间 `0x20–0x7E`） |
 | `consts` 部分子字段错误 | 逐子字段回落（`source` / `sourcePassword` / `shopId` 各自独立） |
 
-导入成功后 `AuthCredential` 内已全是**最终有效值**（并带 App 生成的新 `importId`），请求构造只读 `AuthCredential`。写入分两步且**跨文件非原子**：先原子写 `auth.preferences_pb`，成功后单独复位 `ScheduleState.needsReimport` / `reimportPrompted` / `failStreak` / `nextEligibleAt` 并写 `acknowledgedImportId`；两步之间崩溃由启动恢复规则兜底（§8）。无效 payload 在**任何写入之前**整体拒绝。payload 变更（`clientType` 换代、常量调整）只需改 `get_token.py` 常量后重新导入，与 APK 版本解耦。
+导入成功后 `AuthCredential` 内已全是**最终有效值**（并带 App 生成的新 `importId`），请求构造只读 `AuthCredential`。
+
+**三步写序（唯一收口点 `AppGraph.importCredential()`）**，整体在 `NonCancellable` 中执行，页面退出 / 切换 Tab 不中断写序：
+
+1. 原子写 `auth.preferences_pb`（新凭据，含新 `importId`）
+2. 复位 `ScheduleState.needsReimport` / `reimportPrompted` / `failStreak` / `nextEligibleAt`，并写 `acknowledgedImportId = importId`
+3. 重排 alarm（`AlarmScheduler`）
+
+三步**跨 DataStore 非原子**（不引入跨库事务）：任一步之间崩溃由启动恢复规则兜底（§8）。无效 payload 在**任何写入之前**整体拒绝。payload 变更（`clientType` 换代、常量调整）只需改 `get_token.py` 常量后重新导入，与 APK 版本解耦。
+
+**请求构造侧兜底**：落盘的旧凭据若 `userAgent` 仍含非法值（不在 `0x20–0x7E` 区间或空串），构造请求时一律回落 `ImportDefaults.USER_AGENT`；请求构造异常按 HTTP 失败参与 `failStreak` / 退避（§7.4），**不得穿透出 `TelecomApi.query()`**。
 
 ## 6. 架构
 ```
@@ -270,7 +281,14 @@ App 端不实现登录，只消费导出的结果。
 - **唯一 work 链**：所有触发 enqueue 到同一个 unique work name；`SCHEDULED` / `BOOT` / `CONNECTIVITY` 用 `ExistingWorkPolicy.KEEP` 合并（已有在途任务就不再加）；`MANUAL` 用 `ExistingWorkPolicy.APPEND_OR_REPLACE` 排队。
 - **MANUAL 合并语义（刻意）**：在途任务保留它自己的 `trigger`（可能仍是 `SCHEDULED`），追加任务才是 `MANUAL`；不取消在途请求，也**不承诺**「一定再发一次 POST」——追加任务执行时按自身 `MANUAL` 过权威闸门：距 `lastAttemptAt < 30 秒` → `Skip(DEBOUNCED)` 并展示刚完成的缓存，不延迟重试、不补发；`≥ 30 秒` → `Run` 并补一次 POST。
 - **Worker 输入与权威闸门**：`OneTimeWorkRequest` 的 `inputData` 保留 `trigger`（含 `Trigger.MANUAL`）；Worker 执行时读取**最新** `AuthCredential` + `ScheduleState`，用自身 trigger 调 `shouldRun` 做权威判定，不沿用 enqueue 时的初判结果（排队期间 token / 网络 / 时间可能已变，S15）。
-- **接收器执行契约**：`AlarmReceiver` / `BootReceiver` 的 `onReceive()` 只做三件事：取 `goAsync()` → 投递到 `Dispatchers.IO` 的受控协程 → 结束前 `PendingResult.finish()`。禁止 `runBlocking`、禁止裸 `GlobalScope`、禁止 `onReceive` 返回后仍在跑的协程（系统在 ~10 s 后杀进程）；协程预算 ≤ 10 s：内部所有 DataStore 读取、enqueue、`AlarmScheduler` 调用必须在此预算内完成；`finish()` 写在 `finally` 且恰好一次，协程抛异常也必须 `finish`，并仍尝试 reschedule；reschedule 在 `finally` 之前调用——闸门 `Skip`、enqueue 被 `KEEP` 合并、协程异常，都不影响重建下次 alarm（N9）。
+- **接收器执行契约**：`AlarmReceiver` / `BootReceiver` 的 `onReceive()` 只做三件事：取 `goAsync()` → 投递到 `Dispatchers.IO` 的受控协程 → 结束前 `PendingResult.finish()`。禁止 `runBlocking`、禁止裸 `GlobalScope`、禁止 `onReceive` 返回后仍在跑的协程（系统在 ~10 s 后杀进程）。协程预算分两段：
+
+  | 段 | 常量 | 内容 |
+  |---|---|---|
+  | request | `RECEIVER_BUDGET_MS = 7000` | DataStore 读取 + `RefreshGate` 判定 + enqueue |
+  | reschedule | `RESCHEDULE_BUDGET_MS = 2000` | `AlarmScheduler` 重排 + `nextAlarmAt` 落盘 |
+
+  两段合计 9 s，给 `goAsync()` 的 ~10 s 留余量；某段超预算**不中断流程**，降级为「无预算」继续执行，保证 `finish()` 恰好一次且仍尝试重排。`finish()` 写在 `finally`，协程抛异常也必须 `finish` 并仍尝试 reschedule；reschedule 在 `finally` 之前调用——闸门 `Skip`、enqueue 被 `KEEP` 合并、协程异常，都不影响重建下次 alarm（N9）。
 - **alarm 闭环（唯一出口 `AlarmScheduler`）**：所有 alarm 只由 `AlarmScheduler` 安排，且 `nextAlarmAt` 落盘（§7.8）。候选时刻只由一个函数计算（唯一口径）：
 
 ```kotlin
@@ -290,7 +308,7 @@ fun nextAlarmCandidate(now: Instant, s: ScheduleState): Instant {
 ```
 
   1. `AlarmReceiver` 与 `BootReceiver` 无论闸门结果是 `Run` 还是 `Skip`、enqueue 成功还是被 `KEEP` 合并，结束前都**无条件**调用同一个 `AlarmScheduler` 安排下一次，保证链不断（N9）；`BOOT_COMPLETED` 不依赖 Worker 成功与否才排。
-  2. `RefreshWorker` 成功或失败都先落 `ScheduleState`，再调用同一 `AlarmScheduler` 按上面函数重算：成功时 `nextEligibleAt` 清空，候选退化为 `lastSuccessAt + baseInterval`；失败时取未来 `nextEligibleAt`。
+  2. 重排的**唯一收口点**是 `RefreshCoordinator.runOnce()` 的 `finally`：`Run` 成功、各类 `Skip`、异常都覆盖，统一调用 `AlarmScheduler` 按上面函数重算并落 `nextAlarmAt`；`RefreshWorker` 只转发结果，不再重复重排——每轮 Work 恰好一次 `set*`、一次 `nextAlarmAt` 落盘。成功时 `nextEligibleAt` 清空，候选退化为 `lastSuccessAt + baseInterval`；失败时取未来 `nextEligibleAt`。
   3. 候选时刻落在静默期 → 移到下一 07:00 边界，按「静默期结束补刷」执行；且不早于未来的 `nextEligibleAt`，不做每 15 分钟一次的空唤醒。
   4. token 失效（`X201` / 无 token）时 alarm 与 periodic 仍继续自恢复，但闸门不出网；重新导入成功后 `needsReimport` 清零，下一次 alarm 恢复正常出网。
   5. App 冷启动 / 回前台只做补刷，**不**调用 `AlarmScheduler` 顺延既有 alarm（避免用户点开 App 反而把定时器越推越远）。
@@ -336,6 +354,7 @@ fun shouldRun(now: Instant, s: ScheduleState, trigger: Trigger, online: Boolean,
 - **类型纪律**：时间类型统一 `java.time.*`；`Duration` 一律 `Duration.ofSeconds(...)` / `multipliedBy(...)`，`Instant` 用 `plus` / `minus` 方法调用；不用 `kotlin.time` 的 `seconds` / `minutes` 扩展属性，也不对 `Duration` 用 `*` 运算符（编译不过）。
 - `isQuietHours` 按 **`Asia/Shanghai`** 本地时间判定（与 §5.1 同一时区）——这是 N1 的判定基准；`quietHoursEnabled=false` 时不做静默期判定。
 - **三个时间字段分工固定**：30 秒防抖锚点 = `lastAttemptAt`（真正出网的时刻）；正常最小间隔 = `lastSuccessAt + baseInterval`（`TOO_SOON`）；失败退避 = `nextEligibleAt`（只由在线失败写入，成功后清空）。三者互不代用，`lastSuccessAt` 同时是陈旧度真源。
+- **`clockRewound` 口径冻结（明确不改）**：`now` 早于**任一**已记录时刻（`lastAttemptAt` / `lastSuccessAt`）即判回拨，时间类判据（防抖 / 退避 / 最小间隔）**全部跳过**；不拆成各锚点独立判断。逐锚点判断会得出「防抖跳过、最小间隔不跳过」这类自相矛盾的组合，回拨期各锚点相对 `now` 的先后本就不可信。
 - `Skip` 分支**不写**触发相关时刻：离线 / `NEEDS_REIMPORT` / `QUIET_HOURS` / 退避 / 防抖被跳过时，`lastAttemptAt`、`lastSuccessAt`、`nextEligibleAt` 全部保持原值；只有 `AlarmScheduler` 会更新 `nextAlarmAt`（兜底重排，§7.2）。
 - **写入顺序（唯一）**：enqueue 时只做一次**初判**用于快速拒绝；`RefreshWorker` 执行时读最新 `AuthCredential` + `ScheduleState`，以自身 input trigger 调 `shouldRun` 做**权威判定**。只有 `Verdict.Run` 才由 `ScheduleStateStore` 原子写 `lastAttemptAt = now`，随后**直接 POST**——写入与 POST 之间不再过闸（否则会用自己的防抖把自己锁死）；`Verdict.Skip` 一律不写 `lastAttemptAt`。`needsReimport=true` 在判定到 X201 / 无 token 时立即落盘。
 
@@ -429,7 +448,24 @@ fun onSuccess(now: Instant, s: ScheduleState): ScheduleState =
 ### 7.6 常驻通知与「通知开关」权限语义
 `NotificationManager.notify()` + `setOngoing(true)`，低优先级 channel，不使用前台服务。点击通知开 App；action「刷新」→ 一次性 Worker，不启动 App。
 
-`POST_NOTIFICATIONS`（Android 13+）**只允许在前台 Activity 可见时申请**：用户首次开启通知开关、或首次刷新成功后，由 Activity 发起一次请求。后台 Worker 只**检测**授权状态并降级，绝不调起权限请求（后台请求会被系统静默丢弃或抛异常）。被拒则降级并在 App 内说明，不反复弹窗。
+**通知 id（唯一出处 `notify/NotificationIds`）**：常驻通知 `1001`（= `Consts.NOTIFICATION_ID`），重导入提醒 `1002`。
+
+| 撤销时机 | 撤销的 id |
+|---|---|
+| 常驻通知成功重建（`SHOW`） | `1002`（避免「token 已失效」提示长期滞留） |
+| `cancel()`：通知开关关闭 / 权限被拒的降级路径 | `1001` + `1002`，不留孤儿通知 |
+
+「该撤销哪些 id」是纯函数 `cancelIdsFor(NotifyAction)`，单测直接断言三态返回值。
+
+`POST_NOTIFICATIONS`（Android 13+）**只允许在前台 Activity 可见时申请**。请求的**唯一触发条件**（五条全部成立）：
+
+1. Activity 处于前台组合内（`ScheduleState` 尚未读到时不判定）
+2. 已出现首次成功数据（`FlowSummary.fetchedAt != null`）
+3. `notificationsEnabled == true`
+4. 当前**未授权**
+5. `notificationPermissionAsked == false`
+
+申请**前**先置 `notificationPermissionAsked = true`：会话内用内存标志立即生效并异步落盘（落盘后跨进程生效），随后调起系统请求；被拒后**不再自动弹窗**——该标记随 `schedule.preferences_pb` 持久化，**不依赖** `rememberSaveable`。后台 Worker 只**检测**授权状态并降级，绝不调起权限请求（后台请求会被系统静默丢弃或抛异常）。设置页手动打开通知开关属**用户主动**动作，由开关回调直接发起一次系统请求，不参与上述自动门。
 
 | 项 | 开关 = 开 | 开关 = 关 |
 |---|---|---|
@@ -480,6 +516,7 @@ fun onSuccess(now: Instant, s: ScheduleState): ScheduleState =
 | `nextEligibleAt` | `Instant?` | 失败退避后的最早可执行时刻，**只**由在线失败写入、成功清空；不承担最小间隔 |
 | `needsReimport` | `Boolean` | X201 / 无 token / 解密失败时为 true，重新导入成功清零 |
 | `reimportPrompted` | `Boolean` | 重导入入口是否已展示；**去重真源**，仅 false→true 时提示一次 |
+| `notificationPermissionAsked` | `Boolean` | 「通知权限是否已由前台申请过」，默认 `false`；只被 UI 读取，**不参与闸门判定**；置位后跨进程生效，被拒不再自动弹窗（§7.6） |
 | `nextAlarmAt` | `Instant?` | 最近一次交给系统的 alarm 时刻，供 `dumpsys alarm` 对照 |
 | `acknowledgedImportId` | `String?` | 已确认处理过的最新 `AuthCredential.importId`；用于启动恢复，替代任何时间戳比较 |
 
@@ -487,7 +524,7 @@ fun onSuccess(now: Instant, s: ScheduleState): ScheduleState =
 - 首装的 `null` 明确表示「从未尝试 / 从未成功」，代码里禁止对 `Instant?` 直接做时间运算（无 `?: Instant.now()` 之类的隐性兜底），只用 `null` 分支跳过对应判断；`null` 只让 `TOO_SOON` 不成立，其它闸门照常生效。
 - 所有读写都经同一 `ScheduleStateStore`（DataStore 事务），避免 alarm 与 Worker 各写一半；`ScheduleState` 是 app-private 明文（不含 token 与原始 JSON，§12.2）。
 - **成功写入顺序固定**：先写 `ScheduleState.lastSuccessAt`（调度真源），再写 `FlowSummary.fetchedAt`（UI 镜像）。允许 UI 短暂滞后，禁止反向（先写 `fetchedAt` 会让 UI 比调度真源更新）。
-- 三个设置字段是 §7.1 设置项的本地镜像：`quietHoursEnabled` 参与闸门判定，`notificationsEnabled` / `exactAlarmEnabled` 只被通知层与 `AlarmScheduler` 读取；均不含敏感数据，随 `schedule.preferences_pb` 明文存放，不新增第 5 个 DataStore 文件。
+- 三个设置字段是 §7.1 设置项的本地镜像：`quietHoursEnabled` 参与闸门判定，`notificationsEnabled` / `exactAlarmEnabled` 只被通知层与 `AlarmScheduler` 读取；`notificationPermissionAsked` 不是设置项，而是一次性标记（只被 UI 读取）。以上字段均不含敏感数据，随 `schedule.preferences_pb` 明文存放，不新增第 5 个 DataStore 文件。
 
 **`nextAlarmAt` 写入顺序（F6 定案）**：`AlarmScheduler.schedule()` 先 `set*` 交给系统、成功后再 `ScheduleState.update { nextAlarmAt = candidate }`。取舍理由：`dumpsys alarm` 是唯一可复核的外部真源，状态文件只是镜像；先落盘后 `set*` 会在「落盘成功、`set*` 抛异常」时留下**指向一个不存在的 alarm** 的镜像，而先 `set*` 后落盘最坏也只是镜像比系统少一次推进，下一次调用即自愈（同一 `PendingIntent` 覆盖，不产生重复条目）。因此：
 
@@ -559,6 +596,8 @@ data class DailySnapshot(
 
 启动恢复的落点：`TelecomFlowApp.onCreate()` 以 IO 协程调用 `ScheduleStateStore.recoverIfNeeded()`（失败只记日志，不 `runBlocking`、不阻塞主线程）；**权威兜底**：`ScheduleStateStore.load()` 内部先执行同一个幂等 `recoverIfNeeded()`（进程内 `Mutex` + 原子标志），后台 alarm / Worker 不启动任何 Activity 也会完成恢复（N12）。`AuthStore.read()` 捕获 `AEADBadTagException` / `KeyStoreException` → 删除 auth 文件、`needsReimport = true`、`reimportPrompted = false`、`failStreak = 0`、`nextEligibleAt = null` 并返回 null；该路径在 Worker 内同样生效（N7 的后台分支）。
 
+进程内 `recovered` 标志必须在**有效导入成功后失效**：`ScheduleStateStore.onCredentialImported(importId)` 先失效标志 → 落盘 `resetAfterImport(importId)`（`needsReimport=false`、`reimportPrompted=false`、`failStreak=0`、`nextEligibleAt=null`、`acknowledgedImportId=importId`）→ 再置真。否则同进程内后续 `load()` 的短路会返回导入前的缓存状态，`needsReimport` 卡死到进程重启。`onCredentialImported(importId)` 的职责：**接收导入成功后的新 `importId`，失效进程内恢复标志、执行「有效导入后复位」并落盘 `acknowledgedImportId`，最后把标志置真**——导入路径与启动恢复路径共用这一个复位入口。
+
 存储布局：
 
 | 位置 | 内容 | 说明 |
@@ -571,7 +610,7 @@ data class DailySnapshot(
 
 数据流（三段，各自只依赖上一段产物）：
 
-1. **payload → `AuthCredential`**：解析 + 校验 + 可选字段解析为最终有效值并生成新 `importId`（§5.5）→ 原子写 `auth.preferences_pb` → 再单独复位 `ScheduleState.needsReimport` / `reimportPrompted` / `failStreak` / `nextEligibleAt` 并写 `acknowledgedImportId = importId`。**两个 DataStore 文件非原子**，凭据落盘成功、复位前崩溃的场景由启动恢复兜底（见下）。
+1. **payload → `AuthCredential`**：解析 + 校验 + 可选字段解析为最终有效值并生成新 `importId`（§5.5）→ 三步写序（唯一收口点 `AppGraph.importCredential()`，整体在 `NonCancellable` 中，页面退出 / 切换 Tab 不中断）：原子写 `auth.preferences_pb` → 复位 `ScheduleState.needsReimport` / `reimportPrompted` / `failStreak` / `nextEligibleAt` 并写 `acknowledgedImportId = importId` → 重排 alarm。**跨 DataStore 非原子**（不引入跨库事务），中途崩溃由启动恢复兜底（见下）。
 2. **触发 → Gate → Worker → `ScheduleState` → AlarmScheduler**：enqueue 时初判；Worker 执行时读最新 `AuthCredential`（token 可用性）与 `ScheduleState`，以自身 input trigger 做权威闸门；`Run` 才原子写 `lastAttemptAt` 后直接 POST，`Skip` 不写。请求结束后写 `failStreak` / `lastSuccessAt` / `nextEligibleAt`，再由 `AlarmScheduler` 写 `nextAlarmAt`。
 3. **响应 → nullable model → UI / 快照**：未知字段落 null；UI 与公式只在输入齐全时计算；`DailySnapshot` 缺必需数据不写。成功时写入顺序固定为「先 `ScheduleState.lastSuccessAt`，后 `FlowSummary.fetchedAt`」（§7.8）。
 
@@ -586,6 +625,7 @@ data class DailySnapshot(
 
 - 单位换算：后缀 `KB` / `MB` / `GB`（大小写不敏感）按 1 MB = 1024 KB、1 GB = 1024 MB 换算为 KB；无后缀按 KB 处理。换算结果与接口 KB 字段冲突时**以接口 KB 字段为准**，文案值只用于接口没给的条目。
 - 无法归入 ①–④ 的条目：保留原始文案展示，或整条跳过；两种情况都**不填数值、不写 0**。
+- **`FlowParser.toItem()` 冻结口径（明确不改）**：只有 `rightTitleHh`、没有 `leftTitleHh` 的条目仍归入「不填数值、只保留文案」，**不新增**「只有剩余」分支——单侧文案无法确定 used/total，硬填必然编造数值。
 - 「0」的三种来源必须可区分：①接口原值给 0（已知零）；②分支 ② 的规则推导零（文档允许的唯一推导）；③字段缺失 = `null`（未知，不是 0）。三者都不得互相代用（N10）。
 
 快照写入规则：
@@ -596,16 +636,20 @@ data class DailySnapshot(
 4. 与上一条**不在同一自然月** → 视为跨月：清空缓冲。
 5. 套餐变化（`commonBalanceKb` 上升超过 1 MB 噪声门限且 `commonUsedKb` 未下降，或派生总量变化 > 5%）→ 清空缓冲；当天不出趋势提示——样本不足的自然结果，不需要额外标志位（该字段在模型中不存在）。变化率计算带 `previousTotal <= 0` 守卫（`DailySnapshot` 三个数值字段非空，只有 0 需要防除零），不除零。噪声门限写死：`curr.commonBalanceKb > prev.commonBalanceKb + 1024`（1 MB）。
 6. 计费周期口径：**中国电信自然月（1 日 00:00 – 月末 23:59:59）**，不用账单日；跨月清零的是本月用量推导（缓冲、日均、预测），token 与历史不清。
+7. **不重复写入**：`SnapshotStore.record()` 在 `SnapshotUpdate.Unchanged` 时不改键值（跳过序列化与赋值）；是否真正落盘由 DataStore 内部相等判定决定，代码**不承诺**「零磁盘写」。负向证据落在「键值 / 快照列表内容不变」，文件字节与 mtime 只作辅助对照、不作契约承诺。
 
 序列化格式（自定义 `KSerializer`，不新增依赖）：`Instant` ↔ ISO-8601 UTC 字符串；`LocalDate` ↔ `yyyy-MM-dd`；`Duration` ↔ 毫秒 `Long`。全部时间类型用 `java.time`（`minSdk 36` 原生支持），**不引入 `kotlinx-datetime`**。
 
 ## 9. UI
 **显示口径（v1.5）**：数值与单位之间不留空格；流量 ≥1GB 用两位小数去尾零（`77.31GB` / `7.23GB` / `0GB`），<1GB 用整数 MB（`512MB`）；语音整数分钟（`6002分钟`）；金额去尾零（`5175.1元`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
 
+**百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出整数百分比（如 `72%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是 `PlanCard` 的「已用 x% · 偏差 +y%」；环形进度是 `Float` 比例，不渲染百分比文本。`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
+
 **首页**
 
 - 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x天 · 日均可用 y」（x 为整数天，y 按本节 v1.5 流量格式渲染，如 `512MB` / `1.5GB`，数值与单位不留空格）；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）
-- 次级卡片：**当前欠费（取 `arrearYuan`，官方显示 5175.1元）**、**剩余通用语音（取 `voiceGeneralBalanceMin`，官方显示 6002分钟）**、专用语音（有则单列）、余额原值、短信剩余、套餐总量（`totalAmount`：已用 / 派生总量），未知显示「—」；流量包明细列表（通用 / 专用 / 定向，各自已用-剩余/总量，`null` 字段显示「—」）
+- 次级卡片（实际渲染顺序）：**当前欠费**（`arrearYuan`，官方显示 `5175.1元`）、**剩余通用语音**（`voiceGeneralBalanceMin`，官方显示 `6002分钟`）、**账户余额原值**（`balanceYuan`）、**短信剩余**（接口无短信节点 → 固定显示「运营商未提供」）、**套餐总量**（`totalAmount`：已用 / 派生总量）、**专用流量**（`specialAmount`：已用 / 剩余）、**专用语音剩余**（`voiceDedicatedBalanceMin`，有值才单列）。数值未知一律 `—`，全部走 `ui/Format.kt`。
+- 流量包明细列表：逐条展示 `leftTitle` / `leftTitleHh`、`rightTitle` / `rightTitleHh`、`rightTitleEnd` 三组原样文案（唯一实现 `Format.detailLine()`）：`title` 为空显示 `—`，`rightTitleEnd` 缺失时不追加、不留尾随空格，不出现字面量 `null`，不做二次换算。
 - 底部：上次更新时间（「xx 分钟前」，取 `fetchedAt`）+ 手动刷新按钮；顶部横幅（条件出现）：通知关闭 / 通知权限被拒 / token 失效需重导入 / 数据过期
 
 **实现口径（M4 已落地，勿重新发明）**：数据过期横幅 = `summary.fetchedAt` 非空且 `now > fetchedAt + 2×baseInterval`；「距月底 x 天」= `floor(remainDays)`（`remainDays` 见 §11.1）。
@@ -676,7 +720,7 @@ fun evaluate(s: FlowSummary, elapsedDays: Double, daysInMonth: Int): PlanStatus 
 
 月末 `commonBalanceKb == 0` 且 `commonOverKb > 0` 时 `total = used`，`usagePct = 1.0`、`timePct ≈ 0.99`、偏差 ≈ +0.01；若先按偏差分档会被误判为「略快」。同一判据只在 `PlanStatus` 的 companion `evaluate()` 定义一处，UI 只消费结果，不各自算偏差。
 
-0 与 null 的展示口径：原值按接口原样显示（明确 `0` 就显示 `0`，缺失显示「—」）；派生量（进度环 / `usagePct` / 偏差 / 日均可用 / 预测数值）在 `commonTotalKb` 为 `null` 或 `0` 时一律显示「—」。
+0 与 null 的展示口径：原值按接口原样显示（明确 `0` 就显示 `0`，缺失显示「—」）；派生量（进度环 / `usagePct` / 偏差 / 日均可用 / 预测数值）在 `commonTotalKb` 为 `null` 或 `0` 时一律显示「—」。百分比文本不在这里拼：`usagePct` 与偏差只以 `Double` 返回，渲染统一经 `ui/Format.pctText()` / `signedPctText()`（§9）。
 
 | 判定条件 | 等级 | 颜色 |
 |---|---|---|
@@ -692,10 +736,19 @@ ratePerDay  = commonUsedKb / max(elapsedDays, 0.5)          // 防 0 与极小�
 预计月底用量 = commonUsedKb + ratePerDay * max(remainDays, 0.0)
 预计剩余     = commonBalanceKb - ratePerDay * max(remainDays, 0.0)
 ```
-守卫与抑制：
+守卫与抑制（判定顺序固定，先命中先返回）：`NoTotal` → `Metered` → `Exhausted` → `MonthAlmostOver` → `TooEarly` → `Value`。
 
-1. `totalKb == null`（字段缺失、数据不完整）→ 不预测，显示「数据不完整，暂不预测」/「—」；只有接口**明确给出** `total == 0` 才显示「按量计费/不限量，无预测」（原值仍显示 `0`）；`elapsedDays < 2`（1–2 日）→ 不预测，显示「本月初，暂不预测」（样本太少，斜率为噪声）。
-2. `remainDays < 0.5` → 不显示「日均可用」（`balance / remainDays` 会爆表），显示「本月剩余不足半天」；`预计剩余 < 0` → 提示「按当前速度，预计 x 月 x 日左右用尽 / 超出 y GB」，日期由 `ratePerDay` 反推。
+| # | `ForecastState` | 条件 | 文案 |
+|---|---|---|---|
+| 1 | `NoTotal` | `commonUsedKb` / `commonBalanceKb` 任一为 `null`，或 `commonTotalKb` 为 `null`（字段缺失、数据不完整） | 「数据不完整，暂不预测」 |
+| 2 | `Metered` | `commonTotalKb == 0`（接口**明确给** 0，原值仍显示 `0`） | 「按量计费/不限量，无预测」 |
+| 3 | `Exhausted` | `commonOverKb > 0` 或 `commonBalanceKb <= 0`（正常路径即 `== 0`；负数作兜底） | 「本月通用流量已用尽」 |
+| 4 | `MonthAlmostOver` | `remainDays < 0.5` | 「本月剩余不足半天」 |
+| 5 | `TooEarly` | `elapsedDays < 2`（样本太少，斜率为噪声） | 「本月初，暂不预测」 |
+| 6 | `Value` | 其余 | 预计月底用量 / 预计剩余 / 预计用尽日期 |
+
+1. `Exhausted` 优先于 `MonthAlmostOver` / `TooEarly`：通用流量已用尽就只说「已用尽」，不再叠加「剩余不足半天」或「本月初」。
+2. `remainDays < 0.5` → 不显示「日均可用」（`balance / remainDays` 会爆表）。`Value` 分支只有两种文案：`exhaustDate != null` → 「按当前速度，预计 M 月 D 日左右用尽」；`exhaustDate == null` → 「按当前速度，月底剩余约 x」（x 走 `ui/Format.flowText()`）。日期由 `ratePerDay` 反推，**不输出**「超出 y GB」这类文案。
 3. 任意输入为 `null` → 整个预测区块显示「—」，不输出 `NaN` / `Infinity`；**不得**把 `null` 当成 0 走「按量/不限量」文案。
 
 ### 11.4 规划建议（可选展示）
@@ -904,3 +957,4 @@ android {
 |---|---|
 | v1.4 | ① 语音主口径改为「通用语音」（`voiceBars` 中含「通用」的条目），欠费改取 `arrear` 优先；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§5.3、§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据；**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。 |
 | v1.5 | ① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）。② 追认 `DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。 |
+| v1.6 | ① `userAgent` 限可见 ASCII `0x20–0x7E`，非法即回落默认值；请求构造侧同样兜底且异常不穿透 `query()`（§5.5）。② 导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）；`ScheduleState` 新增 `notificationPermissionAsked`；进程内恢复标志在有效导入后失效（§7.8、§8）。③ 通知权限申请唯一条件与 id `1001`/`1002` 撤销规则（§7.6）。④ 重排唯一收口点改为 `RefreshCoordinator.runOnce()` 的 `finally`；接收器两段预算 7000 / 2000 ms（§7.2）。⑤ 快照 `Unchanged` 不改键值、不承诺零磁盘写（§8）。⑥ 首页次级卡片实际渲染项写实；百分比口径扩展 `pctText()` / `signedPctText()`（§9、§11.2）。⑦ 预测新增 `ForecastState.Exhausted` 并固定判定顺序（§11.3）。⑧ `clockRewound` 与 `toItem()` 单侧文案两条口径写为冻结项（§7.2、§8）。 |

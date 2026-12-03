@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -119,12 +118,16 @@ fun AppRoot(
 
     // 通知权限只在 Activity 可见时申请，且只在「首次刷新成功后」申请一次（PLAN §7.6）；
     // 拒绝后不再自动弹窗，改由设置页给降级说明与系统设置入口。
-    // rememberSaveable：配置变更（旋转/字体缩放）不重复拉权限。
-    var permissionAsked by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(summary) {
-        if (!permissionAsked && !notificationGranted && summary != null) {
-            permissionAsked = true
-            onRequestNotificationPermission()
+    // 去重位落在 ScheduleState.notificationPermissionAsked（持久化）：冷启动 / 配置变更都不会重问。
+    var permissionRequestedInSession by remember { mutableStateOf(false) }
+    LaunchedEffect(summary, scheduleState) {
+        // 会话内幂等守卫：落盘是异步的，scheduleState 与会话标志之间存在窗口，靠它防重复触发
+        if (permissionRequestedInSession) return@LaunchedEffect
+        if (!shouldRequestNotificationPermission(scheduleState, notificationGranted, summary != null)) {
+            return@LaunchedEffect
         }
+        permissionRequestedInSession = true
+        scope.launch { graph.scheduleStore.update { it.copy(notificationPermissionAsked = true) } }
+        onRequestNotificationPermission()
     }
 }

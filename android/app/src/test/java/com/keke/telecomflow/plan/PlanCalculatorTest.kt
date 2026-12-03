@@ -216,6 +216,59 @@ class PlanCalculatorTest {
         assertTrue(PlanCalculator.forecastText(state).startsWith("按当前速度，月底剩余约"))
     }
 
+    // ---- F11：已用尽优先于日期类预测（不能再说「预计明天用尽」） ----
+
+    @Test
+    fun forecast_balanceZero_isExhausted() {
+        // total 正常、已用 > 0、剩余 0：本月通用流量已经用完
+        val s = summary(used = 1_000_000L, balance = 0L, over = 0L)
+        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        assertEquals(ForecastState.Exhausted, state)
+        assertEquals("本月通用流量已用尽", PlanCalculator.forecastText(state))
+    }
+
+    @Test
+    fun forecast_overOneKb_isExhausted_evenWhenBalanceRemains() {
+        // 已超量 1KB：OVER 优先于 Value（即使接口还给了剩余量）
+        val s = summary(used = 9_000_000L, balance = 1_000L, over = 1L)
+        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        assertEquals(ForecastState.Exhausted, state)
+        assertEquals("本月通用流量已用尽", PlanCalculator.forecastText(state))
+    }
+
+    @Test
+    fun forecast_lastHours_balanceZero_staysExhausted() {
+        // 月末不足半天本应是 MonthAlmostOver，但已用尽的信息优先级更高
+        val lastHours = Instant.parse("2026-12-31T12:00:00Z")
+        val s = summary(used = 1_000_000L, balance = 0L, over = 0L)
+        val state = PlanCalculator.forecastState(
+            s,
+            PlanCalculator.elapsedDays(lastHours),
+            PlanCalculator.daysInMonth(lastHours),
+            lastHours,
+        )
+        assertEquals(ForecastState.Exhausted, state)
+    }
+
+    @Test
+    fun forecast_totalZero_isMetered_overExhausted() {
+        // total == 0（接口明确给 0）优先于「剩余 0」：按量计费，不是「已用尽」
+        val s = summary(used = 0L, balance = 0L, over = 0L)
+        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        assertEquals(ForecastState.Metered, state)
+        assertEquals("按量计费/不限量，无预测", PlanCalculator.forecastText(state))
+    }
+
+    @Test
+    fun forecast_missingFields_isNoTotal_overExhausted() {
+        // 字段缺失（balance null）优先于「已用尽」；over > 0 也不改 NoTotal
+        val s = summary(used = 1_000L, balance = null, over = 500L)
+        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(s, elapsed, days, now))
+        // total 缺失同理
+        val noTotal = summary(used = null, balance = 1_000L, over = null)
+        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(noTotal, elapsed, days, now))
+    }
+
     // ---- v1.5 显示口径（PLAN §9：GB/MB 自适应、无单位空格；唯一实现 ui/Format.kt#flowText） ----
 
     @Test
@@ -276,6 +329,27 @@ class PlanCalculatorTest {
         } finally {
             Locale.setDefault(original)
         }
+    }
+
+    // ---- F10：百分比口径统一走 ui/Format.kt ----
+
+    @Test
+    fun usageLine_percentagesFollowFormatSpec() {
+        val s = summary(used = 1_000L, balance = 9_000L, over = 0L)
+        // 0.085 → 整数 9%；带符号一位小数 +8.5%
+        val status = PlanStatus(PlanLevel.AMPLE, 0.085, 0.085)
+        assertEquals("已用 9% · 偏差 +8.5%", PlanCalculator.usageLine(s, status))
+        val negative = PlanStatus(PlanLevel.AMPLE, 0.085, -0.02)
+        assertEquals("已用 9% · 偏差 -2.0%", PlanCalculator.usageLine(s, negative))
+    }
+
+    @Test
+    fun usageLine_nullPercentages_areDash() {
+        // OVER：usagePct / deviation 按契约置 null（P5），文案仍要给「—」而不是崩掉或显示 null
+        val s = summary(used = 1_000L, balance = 9_000L, over = 100L)
+        val over = PlanStatus.evaluate(s, elapsed, days)
+        assertEquals(PlanLevel.OVER, over.level)
+        assertEquals("已用 — · 偏差 —", PlanCalculator.usageLine(s, over))
     }
 
     @Test

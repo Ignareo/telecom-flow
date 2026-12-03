@@ -1,9 +1,11 @@
 package com.keke.telecomflow.ui
 
+import com.keke.telecomflow.data.model.FlowItem
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import kotlin.math.roundToLong
 
 /**
@@ -13,7 +15,8 @@ import kotlin.math.roundToLong
  * - 流量：≥1GB → 两位小数去尾零 `77.31GB` / `77.3GB` / `7.23GB` / `0GB`；<1GB → 整数 MB `512MB`；null → `—`
  * - 语音：整数 `6002分钟`；null → `—`
  * - 金额：原样去尾零 `5175.1元` / `0元`；null → `—`
- * - 百分比：整数 `9%`；null → `—`
+ * - 百分比：整数 `9%`（`pctText`）；带符号一位小数 `+8.5%` / `-2.0%`（`signedPctText`）；null → `—`
+ * - 短信剩余：整数 `100条`；接口无该节点 → `运营商未提供`（不写 0）
  */
 private const val DASH = "—"
 
@@ -55,6 +58,29 @@ fun String?.yuanText(): String {
 }
 
 fun Double?.pctText(): String = if (this == null) DASH else "${(this * 100).roundToLong()}%"
+
+/**
+ * 带符号百分比（偏差）：`+8.5%` / `+0.0%` / `-2.0%`；null → `—`。
+ *
+ * 与 `pctText()` 同一口径，只有精度与符号不同。`Locale.ROOT` 固定点号小数，
+ * 避免德语等区域把 `+8.5%` 写成 `+8,5%`（PLAN §9）。
+ */
+fun Double?.signedPctText(): String =
+    if (this == null) DASH else String.format(Locale.ROOT, "%+.1f%%", this * 100)
+
+/** 短信剩余（条）：接口没有短信节点时为 null → `运营商未提供`，不当 0 展示。 */
+fun Int?.smsText(): String = if (this == null) "运营商未提供" else "${this}条"
+
+/**
+ * 流量包明细单行文案（PLAN §9）：`已用 7.23GB ／ 剩余 77.30GB/84.53GB`。
+ *
+ * `leftTitleHh` / `rightTitleHh` / `rightTitleEnd` 都是接口原样字符串（带单位），这里只拼接不再格式化；
+ * `rightTitleEnd` 缺失时不追加空格，也不出现字面量 `null`。
+ */
+fun FlowItem.detailLine(): String =
+    "${leftTitle.ifBlank { DASH }} ${leftTitleHh.orEmpty()} ／ " +
+        "${rightTitle.ifBlank { DASH }} ${rightTitleHh.orEmpty()}" +
+        rightTitleEnd.orEmpty()
 
 fun Instant?.agoText(now: Instant): String {
     val at = this ?: return "尚无数据"

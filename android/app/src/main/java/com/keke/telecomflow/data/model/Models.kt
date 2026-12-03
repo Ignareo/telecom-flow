@@ -92,7 +92,8 @@ data class DailySnapshot(
 
 /**
  * 调度状态：闸门唯一状态源（PLAN §7.8）。
- * 末尾四个字段是设置镜像，与调度字段同文件（保持 4 个 preferences_pb 不变）。
+ * 末尾字段是设置镜像（quietHoursEnabled / notificationsEnabled / exactAlarmEnabled /
+ * notificationPermissionAsked），与调度字段同文件（保持 4 个 preferences_pb 不变）。
  */
 @Serializable
 data class ScheduleState(
@@ -108,6 +109,8 @@ data class ScheduleState(
     val quietHoursEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
     val exactAlarmEnabled: Boolean = false,
+    /** 通知权限是否已经由前台 Activity 申请过一次（PLAN §7.6：拒绝后不反复弹窗）。 */
+    val notificationPermissionAsked: Boolean = false,
 )
 
 /** 有效导入后的复位（PLAN §5.5 第 3 步）：三处调用点共用，禁止各写一套字段组。 */

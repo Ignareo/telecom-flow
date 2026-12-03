@@ -47,9 +47,12 @@ OkHttpTelecomApi.query() → ApiClassifier.classify() → Success / AuthX201 / A
         ▼ Success
 FlowParser.parse() → ScheduleState.lastSuccessAt（先）→ FlowStore.write(fetchedAt 后) → SnapshotStore.record
         │            → OngoingNotifier.update() → WidgetUpdater.updateAll()
-        ▼ 收尾（成功失败都走）
+        ▼ 收尾（runOnce 的 finally：Run / 各 Skip / 异常都走）
 AlarmScheduler.scheduleQuietly() → nextAlarmCandidate(now, state) → setAndAllowWhileIdle / setExact... → 写 nextAlarmAt
 ```
+
+重排**唯一收口点**是 `RefreshCoordinator.runOnce()` 的 `finally`；`RefreshWorker` 只转发结果、不再重排，
+每轮 Work 恰好一次 `set*`、一次 `nextAlarmAt` 落盘。
 
 两条**不可调换**的写序：
 
@@ -83,14 +86,15 @@ tools/get_token.py（电脑端）
         ▼ 粘贴到 ui/ImportScreen.kt
 PayloadParser.parse(text, now) → ImportResult.Ok(credential, warnings) / Rejected(reason, field, message)
         ▼ Ok
-AuthStore.write(credential)                    → datastore/auth.preferences_pb（Keystore AES-GCM 密文）
-ScheduleStateStore.update { resetAfterImport(importId) }   → 清 needsReimport/reimportPrompted/failStreak/nextEligibleAt，写 acknowledgedImportId
-AlarmScheduler.scheduleQuietly()                → 立即重算下一次 alarm
+AppGraph.importCredential()（NonCancellable，页面退出 / 切 Tab 不中断写序）
+  ① AuthStore.write(credential)                  → datastore/auth.preferences_pb（Keystore AES-GCM 密文）
+  ② ScheduleStateStore.onCredentialImported(importId) → 失效进程内恢复标志 → resetAfterImport（清 needsReimport/reimportPrompted/failStreak/nextEligibleAt）→ 写 acknowledgedImportId → 置真
+  ③ AlarmScheduler.scheduleQuietly()             → 立即重算下一次 alarm
 clearClipboardIfEquals(context, text)           → 仅当剪贴板内容与刚导入的 JSON 全等才清空
 ```
 
-这是**唯一**导入路径（无扫码、无深链、无剪贴板自动读取）。跨两个 DataStore 文件的写入**非原子**，
-由启动恢复兜底（见 §4.2）。
+这是**唯一**导入路径（无扫码、无深链、无剪贴板自动读取）。三步**跨 DataStore 非原子**（不引入跨库事务），
+由启动恢复兜底（见 §4.1）。
 
 ## 3. 关键类与职责
 
@@ -110,25 +114,27 @@ clearClipboardIfEquals(context, text)           → 仅当剪贴板内容与刚�
 | `data/AuthStore.kt` | Keystore AES-GCM（别名 `telecom_flow_auth`，AES/GCM/NoPadding/128bit tag）；损坏即清凭据 | 解密失败不崩溃，转 `needsReimport` |
 | `data/PayloadParser.kt` | v2 payload 校验（`v`/必填/`at` 严格；可选字段逐项回落） | 无效 payload 在任何写入前拒绝，不生成 `importId` |
 | `data/FlowParser.kt` | 响应 → `FlowSummary`；`flowList` 四分支；文案单位换算 | 缺节点落 null；分支② 是唯一允许的"规则推导零" |
-| `data/ScheduleStateStore.kt` | 调度状态唯一读写点 + 幂等启动恢复（`Mutex` + 原子标志） | `load()` 内部即恢复（不依赖 Activity） |
+| `data/ScheduleStateStore.kt` | 调度状态唯一读写点 + 幂等启动恢复（`Mutex` + 原子标志）+ `onCredentialImported(importId)`（失效标志 → 复位 → 置真） | `load()` 内部即恢复（不依赖 Activity）；有效导入后必须失效标志 |
 | `data/FlowStore.kt` | `FlowSummary` 整体读写（单 JSON 值） | 不含原始 JSON |
 | `data/SnapshotStore.kt` | `SnapshotRules`（first-of-day / 跨月 / 套餐变更 / 31 条）+ 趋势判定 | 缺必需字段不写快照 |
 | `data/DataStores.kt` | 4 个 `preferencesDataStore` 顶层委托（`auth`/`schedule`/`flow`/`daily`） | 同一文件只能有一个实例 |
 | `worker/RefreshGate.kt` | `Trigger` / `Reason` / `Verdict` / `RequestOutcome` / `shouldRun` | 纯函数，绝不写状态 |
-| `worker/RefreshCoordinator.kt` | 初判 + 权威判定 + POST + 写序 + 收尾 | 唯一出网点 |
-| `worker/RefreshWorker.kt` | `CoroutineWorker` 薄壳；`finally` 再排一次 alarm | 一律 `Result.success()`，永不 `retry()` |
+| `worker/RefreshCoordinator.kt` | 初判 + 权威判定 + POST + 写序 + 收尾；`finally` 里重排 alarm | 唯一出网点；重排唯一收口点 |
+| `worker/RefreshWorker.kt` | `CoroutineWorker` 薄壳，只把 trigger 交给 `runOnce()` | 一律 `Result.success()`，永不 `retry()`；不重排 |
+| `core/HttpHeader.kt` | header 值唯一判定点（`isValidValue` / `sanitize`，可见 ASCII `0x20–0x7E`） | 导入与出网共用同一判定 |
 | `worker/WorkEnqueuer.kt` | unique work 名与策略、periodic `UPDATE`、15 分钟硬下限 | `MANUAL`=APPEND_OR_REPLACE，其余 KEEP |
 | `worker/Backoff.kt` | `effectiveInterval` / `onOnlineFailure` / `onSuccess` | 退避 1×/2×/4×，上限 4× |
 | `alarm/AlarmScheduler.kt` | 唯一 alarm 出口、`nextAlarmCandidate`、固定 PendingIntent（requestCode 1001） | 先 `set*` 后写 `nextAlarmAt` |
-| `alarm/*Receiver.kt` + `ReceiverJobs.kt` | `goAsync()` + `AppGraph.scope` + `finally { finish() }`；重排带 2s 预算与无预算兜底 | 接收器内不做网络、不 `runBlocking` |
+| `alarm/*Receiver.kt` + `ReceiverJobs.kt` | `goAsync()` + `AppGraph.scope` + `finally { finish() }`；两段预算：request `RECEIVER_BUDGET_MS = 7000` + 重排 `RESCHEDULE_BUDGET_MS = 2000`，超预算降级为无预算兜底 | 接收器内不做网络、不 `runBlocking` |
 | `plan/PlanCalculator.kt` | 等级判定 `PlanStatus.evaluate`、日均、预测、状态文案与色值 | 偏差判定只此一处 |
-| `ui/Format.kt` | 显示口径 v1.5 唯一实现（`flowText` / `minuteText` / `yuanText` / `pctText` / `agoText`） | 数值与单位无空格；null → `—` |
+| `ui/Format.kt` | 显示口径 v1.5 唯一实现（`flowText` / `minuteText` / `yuanText` / `pctText` / `signedPctText` / `agoText`） | 数值与单位无空格；null → `—`；百分比只此一处 |
 | `ui/HomeScreen.kt` | 首页树、四类横幅、环形进度、`PlanCard` | 不重算偏差；时间只用注入时钟 |
 | `ui/AppRoot.kt` | 三页导航、外部授权状态 `ON_RESUME` 重读 | 写操作全交 `AppGraph` |
 | `ui/SettingsScreen.kt` | 设置页渲染与回调 | 不自己落盘 |
 | `ui/ImportScreen.kt` | 粘贴框 + 即时校验 + 条件清剪贴板 | 失败不覆盖旧凭据 |
 | `notify/RefreshNotifier.kt` | 通知出口接口 + `notifyAction(enabled, canPost)` 三态 | 权限被拒不弹窗 |
 | `notify/OngoingNotifier.kt` | 常驻通知（`setOngoing(true)`、channel `flow_ongoing`、刷新 action） | 通知关 → `cancel()` 且不重建 |
+| `notify/NotificationIds.kt` | 通知 id 唯一出处（常驻 `1001`、重导入提醒 `1002`）+ `cancelIdsFor(NotifyAction)` 纯函数 | 常驻重建只撤 `1002`；`cancel()` / 权限被拒降级撤 `1001` + `1002` |
 | `widget/FlowWidget.kt` | Glance 卡片；两个**平级**热区 | 外层不挂 clickable（否则子热区被吃掉） |
 | `widget/WidgetRefreshCallback.kt` | 刷新键 → `MANUAL` 入队 + 立即重绘 | `as?` 取 graph，不强转 |
 | `cache/RawCache.kt` | debug 原始响应旁路（临时文件 + rename） | 失败只记日志，绝不影响出网 |
@@ -140,15 +146,19 @@ App 私有目录 `files/datastore/` 下 4 个 Preferences 文件 + `cacheDir` �
 | 位置 | 内容 | 是否加密 | 说明 |
 |---|---|---|---|
 | `datastore/auth.preferences_pb` | `AuthCredential`（key `credential_cipher`） | **Keystore AES-GCM 密文** | `allowBackup=false` + `dataExtractionRules` 排除 cloud-backup / device-transfer |
-| `datastore/schedule.preferences_pb` | `ScheduleState`（12 个键） | 明文 | 闸门唯一状态源；不含 token / 原始 JSON |
+| `datastore/schedule.preferences_pb` | `ScheduleState`（13 个键，含 `notificationPermissionAsked`） | 明文 | 闸门唯一状态源；不含 token / 原始 JSON |
 | `datastore/flow.preferences_pb` | `FlowSummary` 单 JSON 值（key `flow`） | 明文 | 组件刷新会反序列化，必须小；`phone` 为自用展示数据 |
 | `datastore/daily.preferences_pb` | 最近 31 条 `DailySnapshot`（key `snapshots`） | 明文 | 环形缓冲，超限丢最旧 |
 | `cacheDir/last_raw.json` | 最近一次原始响应 | 明文 | 仅 `RAW_CACHE_ENABLED=true`（debug）写；release / releaseLike 不写 |
 
 ### 4.1 写序与幂等恢复
 
-- **导入写入跨两个文件、非原子**：先原子写 `auth.preferences_pb`，再复位 `schedule` 并写
-  `acknowledgedImportId = importId`。两步之间崩溃 → 启动恢复兜底。
+- **导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）**：① 原子写 `auth.preferences_pb`；
+  ② `ScheduleStateStore.onCredentialImported(importId)` 复位 `schedule` 并写 `acknowledgedImportId`；
+  ③ 重排 alarm。三步**跨 DataStore 非原子**（不引入跨库事务），中途崩溃 → 启动恢复兜底。
+- **进程内 `recovered` 标志在有效导入成功后必须失效**：`onCredentialImported()` 先失效标志 → 落盘
+  `resetAfterImport(importId)` → 再置真。否则同进程内后续 `load()` 的短路会返回导入前状态，
+  `needsReimport` 卡死到进程重启。
 - **启动恢复规则不使用任何时间戳比较**：启动时若能解出有效 `credential.importId` 且
   `importId != ScheduleState.acknowledgedImportId`，执行"有效导入后复位"
   （`needsReimport=false`、`reimportPrompted=false`、`failStreak=0`、`nextEligibleAt=null`）
@@ -174,7 +184,7 @@ App 私有目录 `files/datastore/` 下 4 个 Preferences 文件 + `cacheDir` �
 | 位置 | 调度方式 | 约束 |
 |---|---|---|
 | `TelecomFlowApp.onCreate()` | `graph.scope.launch`（`SupervisorJob + Dispatchers.IO`） | 不 `runBlocking`，失败只记日志 |
-| BroadcastReceiver | `goAsync()` → 投递到 `graph.scope` → `finally { pending.finish() }` | 预算 ≤ 10s；禁止裸 `GlobalScope`；`CancellationException` 继续上抛 |
+| BroadcastReceiver | `goAsync()` → 投递到 `graph.scope` → `finally { pending.finish() }` | request 段 7000 ms + 重排段 2000 ms，合计 9 s（`goAsync()` ~10 s）；禁止裸 `GlobalScope`；`CancellationException` 继续上抛 |
 | WorkManager | `CoroutineWorker.doWork()` | 唯一执行体；异常吞掉并交退避 |
 | 数据层 | `withContext(Dispatchers.IO)`（默认参数可注入） | DataStore `edit` 自带串行化 |
 | Compose | `rememberCoroutineScope()` + `LaunchedEffect` | 30 秒 tick 更新时间文案；不阻塞重组 |

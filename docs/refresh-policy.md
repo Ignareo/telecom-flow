@@ -77,7 +77,7 @@ return Verdict.Run
 | `DEFAULT_INTERVAL_MINUTES` | 15 | 缺省刷新间隔 |
 | `INTERVAL_OPTIONS_MINUTES` | 15 / 30 / 60 | 设置页三档 |
 | `QUIET_START_HOUR` / `QUIET_END_HOUR` | 0 / 7 | 夜间静默（`Asia/Shanghai` 本地时间） |
-| `RECEIVER_BUDGET_MS` / `RESCHEDULE_BUDGET_MS` | 10 000 / 2 000 | 接收器与重排预算 |
+| `RECEIVER_BUDGET_MS` / `RESCHEDULE_BUDGET_MS` | 7 000 / 2 000 | 接收器 request 段与重排段预算（合计 9 s，给 `goAsync()` ~10 s 留余量） |
 | `ALARM_REQUEST_CODE` | 1001 | 固定 PendingIntent requestCode（覆盖而非新增） |
 | `UNIQUE_WORK_ONCE` / `UNIQUE_WORK_PERIODIC` | `refresh-once` / `refresh-periodic` | unique work 名 |
 
@@ -112,7 +112,7 @@ fun nextAlarmCandidate(now: Instant, state: ScheduleState, zone: ZoneId = CN_ZON
 
 1. `AlarmReceiver` / `BootReceiver` 无论闸门 `Run` 还是 `Skip`、enqueue 成功还是被 `KEEP` 合并，
    结束前都**无条件**调用 `AlarmScheduler`（在 `finally` 里），保证链不断。
-2. `RefreshWorker` 无论成功失败，`finally` 里再排一次（最后一道保险）。
+2. 重排的**唯一收口点**是 `RefreshCoordinator.runOnce()` 的 `finally`：`Run` 成功、各类 `Skip`、异常都覆盖，统一调用 `AlarmScheduler`；`RefreshWorker` 只转发结果，不再重复重排——每轮 Work 恰好一次 `set*`、一次 `nextAlarmAt` 落盘。
 3. 候选落在静默期 → 移到下一 07:00；且不早于未来的 `nextEligibleAt`。
 4. `X201` / 无 token 时 alarm 与 periodic 继续自恢复，但闸门不出网。
 5. 冷启动 / 回前台**只补刷，不调用 `AlarmScheduler` 顺延既有 alarm**（否则用户点开 App 会把定时器越推越远）。
@@ -122,6 +122,9 @@ fun nextAlarmCandidate(now: Instant, state: ScheduleState, zone: ZoneId = CN_ZON
 8. **`nextAlarmAt` 写入顺序**：先 `set*` 交给系统，成功后再写 `nextAlarmAt`。
    `dumpsys alarm` 是唯一可复核外部真源，状态文件只是镜像；先落盘后 `set*` 会留下指向不存在 alarm 的镜像。
 9. **重排被 `scheduleQuietly` 包住**：失败只记日志、不改 `nextAlarmAt`；`CancellationException` 继续上抛。
+10. **接收器两段预算**：request 阶段 `RECEIVER_BUDGET_MS = 7000`（DataStore 读取 + `RefreshGate` + enqueue），
+    reschedule 阶段 `RESCHEDULE_BUDGET_MS = 2000`（`AlarmScheduler` + `nextAlarmAt` 落盘）。两段独立计预算，
+    某段超时不中断流程，降级为"无预算"继续执行到 `finish()`（恰好一次）。
 
 ### 4.2 精确闹钟（默认关）
 
@@ -143,7 +146,7 @@ fun nextAlarmCandidate(now: Instant, state: ScheduleState, zone: ZoneId = CN_ZON
 4. `Verdict.Run` → 同一个 `edit` 写 `lastAttemptAt = now` → **直接 POST**（中间不再过闸）。
 5. 成功 → `onSuccess(now, state)` 写 `lastSuccessAt`/清 `failStreak`/清 `nextEligibleAt` → 写 `FlowSummary`
    → 写快照（缺必需字段不写） → 更新通知 → `updateWidgets()`。
-6. 收尾 → `rescheduleAlarm()`。
+6. `finally` → `rescheduleAlarm()`：唯一重排点，`Run` / `Skip` / 异常三条路径都会执行。
 
 入口契约 `RequestOutcome`（UI 依赖，已冻结）：
 
@@ -194,7 +197,8 @@ fun effectiveInterval(base: Duration, failStreak: Int): Duration = when {
 ## 8. 时钟回拨与早触发
 
 - `clockRewound(now, state)`：`now < lastAttemptAt` 或 `now < lastSuccessAt` → 时间类判据全部跳过，
-  按可执行处理，避免被锁死在未来时刻（手动改表 / NTP 大幅回跳）。
+  按可执行处理，避免被锁死在未来时刻（手动改表 / NTP 大幅回跳）。该口径为**冻结行为**：回拨期
+  不拆分各锚点独立判断（逐锚点会得出"防抖跳过、最小间隔不跳过"的自相矛盾组合）。
 - 早触发 ≤ 5 秒（`SCHEDULED_SKEW`）不判 `TOO_SOON`。
 - 任何重排保证 `nextAlarmAt - now >= 30 秒`（`MIN_ALARM_LEAD`）。
 - 类型纪律：时间用 `java.time.*`；`Duration` 用 `ofSeconds`/`multipliedBy`，

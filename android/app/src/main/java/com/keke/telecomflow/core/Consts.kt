@@ -29,7 +29,8 @@ object Consts {
     const val SECONDS_PER_DAY: Double = 86_400.0
 
     // 接收器预算与标识
-    const val RECEIVER_BUDGET_MS: Long = 10_000L
+    /** receiver 的 request 阶段 ≤7 s，给 finally 的 2 s 重排留出 goAsync ~10 s 的余量（F8）。 */
+    const val RECEIVER_BUDGET_MS: Long = 7_000L
     const val RESCHEDULE_BUDGET_MS: Long = 2_000L
     const val ALARM_REQUEST_CODE: Int = 1001
     const val NOTIFICATION_ID: Int = 1001

@@ -15,6 +15,7 @@ import com.keke.telecomflow.data.authDataStore
 import com.keke.telecomflow.data.dailyDataStore
 import com.keke.telecomflow.data.flowDataStore
 import com.keke.telecomflow.data.scheduleDataStore
+import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.OkHttpTelecomApi
@@ -26,8 +27,10 @@ import com.keke.telecomflow.worker.RefreshCoordinator
 import com.keke.telecomflow.worker.WorkEnqueuer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Duration
 
@@ -99,6 +102,25 @@ class AppGraph(context: Context) {
     /** 回连补刷（§4.5）：只在进程存活期间有效，进程被杀后由 alarm / periodic 兜底（S14）。 */
     val networkMonitor: NetworkMonitor by lazy {
         NetworkMonitor(appContext, scope, refreshCoordinator)
+    }
+
+    /**
+     * 导入收尾唯一写点（PLAN §5.5 第 3 步）：写凭据 → 复位调度并 ack → 重排 alarm。
+     *
+     * - 写序与失败语义：任一步抛异常即中止后续写，异常上抛给调用方展示「导入失败」，
+     *   不做成功收尾（清剪贴板 / 清输入框）。
+     * - `NonCancellable`：调用方是页面级协程（`rememberCoroutineScope`），切 Tab / 页面销毁会取消。
+     *   若中途被取消，会出现「auth 已落盘新 importId、schedule 未复位」的窗口，
+     *   本进程内 `recovered` 已置真 → `needsReimport` 卡死到进程重启。写序不可中断。
+     * - 两个 DataStore 没有跨库事务：auth 成功而 schedule 失败时，靠
+     *   `ScheduleStateStore.onCredentialImported` 的失效语义或下一次启动恢复自愈。
+     */
+    suspend fun importCredential(credential: AuthCredential) {
+        withContext(NonCancellable) {
+            authStore.write(credential)
+            scheduleStore.onCredentialImported(credential.importId)
+            alarmScheduler.scheduleQuietly()
+        }
     }
 
     val flowSummary: Flow<FlowSummary?> get() = flowStore.summary

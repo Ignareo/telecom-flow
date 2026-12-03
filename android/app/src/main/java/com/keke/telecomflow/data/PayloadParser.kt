@@ -1,5 +1,6 @@
 package com.keke.telecomflow.data
 
+import com.keke.telecomflow.core.HttpHeader
 import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.model.ImportDefaults
 import com.keke.telecomflow.data.model.RequestConsts
@@ -76,7 +77,15 @@ object PayloadParser {
         // 4) 可选字段：缺失属正常路径；存在但空串/类型错 → 仅该项回落默认值并提示
         val warnings = mutableListOf<String>()
         val clientType = root.optionalString("clientType", ImportDefaults.CLIENT_TYPE, "clientType", warnings)
-        val userAgent = root.optionalString("userAgent", ImportDefaults.USER_AGENT, "userAgent", warnings)
+        // userAgent 会原样进 HTTP header：可选字段解析完再过一道可见 ASCII 校验（F5），
+        // 非法字符（换行/制表符/控制符/非 ASCII）落盘后必然让 OkHttp 抛异常，所以导入时就回落默认值。
+        val rawUserAgent = root.optionalString("userAgent", ImportDefaults.USER_AGENT, "userAgent", warnings)
+        val userAgent = if (HttpHeader.isValidValue(rawUserAgent)) {
+            rawUserAgent
+        } else {
+            warnings += "userAgent 含非法字符，已回落默认值"
+            ImportDefaults.USER_AGENT
+        }
         val constsObject = root["consts"] as? JsonObject
         if (constsObject == null && root.containsKey("consts")) {
             warnings += "consts 不是对象，source / sourcePassword / shopId 全部回落默认值"

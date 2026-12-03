@@ -1,7 +1,11 @@
 package com.keke.telecomflow.data
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.keke.telecomflow.data.model.ScheduleState
 import kotlinx.coroutines.CoroutineScope
@@ -9,10 +13,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -148,6 +154,7 @@ class ScheduleStateStoreTest {
                     quietHoursEnabled = false,
                     notificationsEnabled = false,
                     exactAlarmEnabled = true,
+                    notificationPermissionAsked = true,
                 )
             }
             val loaded = store.load()
@@ -160,6 +167,7 @@ class ScheduleStateStoreTest {
             assertEquals(false, loaded.quietHoursEnabled)
             assertEquals(false, loaded.notificationsEnabled)
             assertEquals(true, loaded.exactAlarmEnabled)
+            assertEquals(true, loaded.notificationPermissionAsked)
         }
     }
 
@@ -176,6 +184,82 @@ class ScheduleStateStoreTest {
             assertNull(corrupted.nextEligibleAt)
             assertEquals("lastAttemptAt 不清", now, corrupted.lastAttemptAt)
         }
+    }
+
+    // ------------------------------------------------------------ F2 导入后恢复标志失效
+
+    @Test
+    fun onCredentialImported_afterRecovery_repairsStuckStateInSameProcess() {
+        newFile()
+        withStore(importId = "import-1") { store ->
+            store.recoverIfNeeded()                                  // 进程内短路已生效
+            // auth 侧已经换成新凭据（旧实现的卡死场景：page scope 取消导致这里没复位）
+            currentImportId = "import-2"
+            store.update {
+                it.copy(
+                    needsReimport = true,
+                    reimportPrompted = true,
+                    failStreak = 2,
+                    nextEligibleAt = Instant.parse("2026-12-02T10:00:00Z"),
+                )
+            }
+
+            val repaired = store.onCredentialImported("import-2")
+
+            assertEquals(false, repaired.needsReimport)
+            assertEquals(false, repaired.reimportPrompted)
+            assertEquals(0, repaired.failStreak)
+            assertNull(repaired.nextEligibleAt)
+            assertEquals("import-2", repaired.acknowledgedImportId)
+
+            // 有效导入后 load() 直接读盘：不再对账、不回退
+            val callsAfterImport = importIdCalls.get()
+            val reloaded = store.load()
+            assertEquals(false, reloaded.needsReimport)
+            assertEquals("import-2", reloaded.acknowledgedImportId)
+            assertEquals("有效导入后 load() 不应再对账（不重复解密）", callsAfterImport, importIdCalls.get())
+
+            // update() 也不能把 ack 回退
+            val afterUpdate = store.update { it.copy(failStreak = 1) }
+            assertEquals("import-2", afterUpdate.acknowledgedImportId)
+            assertEquals(false, afterUpdate.needsReimport)
+        }
+    }
+
+    @Test
+    fun onCredentialImported_writeFails_leavesRecoveredFalse_soNextRecoverySelfHeals() {
+        newFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scopes += scope
+        val real = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        // 预置「待重导入 + 有退避」的旧状态（直接写真实 DataStore，不经过失败包装）
+        runBlocking {
+            real.edit { prefs ->
+                prefs[booleanPreferencesKey("needsReimport")] = true
+                prefs[longPreferencesKey("failStreak")] = 2L
+            }
+        }
+        currentImportId = "import-1"
+        val store = ScheduleStateStore(
+            dataStore = FailFirstUpdateDataStore(real),
+            credentialImportId = {
+                importIdCalls.incrementAndGet()
+                currentImportId
+            },
+        )
+
+        // 模拟导入落盘失败 / 被取消：异常必须上抛，且 recovered 保持 false
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { store.onCredentialImported("import-1") }
+        }
+        val callsAfterFailure = importIdCalls.get()
+
+        // 下一次 load() 重新对账 → 自愈（不再卡到进程重启）
+        val healed = runBlocking { store.load() }
+        assertEquals(false, healed.needsReimport)
+        assertEquals(0, healed.failStreak)
+        assertEquals("import-1", healed.acknowledgedImportId)
+        assertTrue("自愈必须重新走一次对账", importIdCalls.get() > callsAfterFailure)
     }
 
     @Test
@@ -203,5 +287,21 @@ class ScheduleStateStoreTest {
         assertEquals(0, loaded.failStreak)
         assertEquals(true, loaded.notificationsEnabled)
         assertEquals(true, loaded.quietHoursEnabled)
+    }
+
+    /** 第一次 `updateData` 抛异常，之后透传：模拟「导入落盘失败一次」。 */
+    private class FailFirstUpdateDataStore(
+        private val inner: DataStore<Preferences>,
+    ) : DataStore<Preferences> {
+        private val failuresLeft = AtomicInteger(1)
+
+        override val data: Flow<Preferences> get() = inner.data
+
+        override suspend fun updateData(
+            transform: suspend (t: Preferences) -> Preferences,
+        ): Preferences {
+            if (failuresLeft.getAndDecrement() > 0) throw IllegalStateException("模拟导入落盘失败")
+            return inner.updateData(transform)
+        }
     }
 }

@@ -15,8 +15,8 @@ fun triggerFromInput(name: String?): Trigger =
  * 薄壳：只读 input trigger，全部逻辑交 [RefreshCoordinator]。
  *
  * 一律 `Result.success()`，不返回 `Result.retry()`——否则系统退避会与本项目 `nextEligibleAt`
- * 叠加成双退避（PLAN §7.2）。`finally` 里再排一次 alarm 是链不断的最后一道保险（N9），
- * 与 Coordinator 正常路径的 `rescheduleAlarm()` 用同一 PendingIntent 覆盖，不产生重复条目。
+ * 叠加成双退避（PLAN §7.2）。重排 alarm 由 [RefreshCoordinator.runOnce] 的 `finally` 统一负责
+ * （F7：每轮唯一重排点，Run / Skip / 异常都覆盖），Worker 不再额外调 `scheduleQuietly()`。
  */
 class RefreshWorker(
     context: Context,
@@ -36,8 +36,6 @@ class RefreshWorker(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "刷新异常，退避由 nextEligibleAt 接管", e)
-        } finally {
-            app.graph.alarmScheduler.scheduleQuietly()
         }
         return Result.success()
     }

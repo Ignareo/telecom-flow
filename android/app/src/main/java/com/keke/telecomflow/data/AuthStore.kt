@@ -2,7 +2,6 @@ package com.keke.telecomflow.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -26,6 +25,44 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import java.util.Base64
+
+/**
+ * 密文 blob 的字节层打包/拆包，纯 JVM（不碰 Base64 与 Cipher），供单测覆盖结构矩阵。
+ *
+ * 盘上格式：`[ivSize: 1 byte][iv: ivSize bytes][cipherText: 剩余字节]`。
+ *
+ * `unpack` 在进入 Cipher 之前做**全部结构校验**：畸形数据一律抛
+ * `IllegalArgumentException`。历史缺陷是裸下标访问（`packed[0]` /
+ * `copyOfRange(1, 1+ivSize)`），坏数据会抛
+ * `ArrayIndexOutOfBoundsException` / `IndexOutOfBoundsException`，
+ * 绕过 `AuthStore.read()` 的损坏分支直接打崩上层。
+ */
+internal object AuthBlobCodec {
+
+    /** 1 字节长度前缀能表示的最大 IV 长度。 */
+    private const val MAX_IV_SIZE = 0xFF
+
+    fun pack(iv: ByteArray, cipherText: ByteArray): ByteArray {
+        require(iv.isNotEmpty()) { "IV 不能为空" }
+        require(iv.size <= MAX_IV_SIZE) { "IV 长度异常：${iv.size}" }
+        val packed = ByteArray(1 + iv.size + cipherText.size)
+        packed[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, packed, 1, iv.size)
+        System.arraycopy(cipherText, 0, packed, 1 + iv.size, cipherText.size)
+        return packed
+    }
+
+    fun unpack(packed: ByteArray): Pair<ByteArray, ByteArray> {
+        require(packed.size >= 2) { "blob 过短：${packed.size}" }
+        val ivSize = packed[0].toInt() and 0xFF
+        require(ivSize > 0) { "IV 长度非法：$ivSize" }
+        val ivEnd = 1 + ivSize
+        require(ivEnd <= packed.size) { "IV 越界：ivSize=$ivSize size=${packed.size}" }
+        require(ivEnd < packed.size) { "密文为空：size=${packed.size}" }
+        return packed.copyOfRange(1, ivEnd) to packed.copyOfRange(ivEnd, packed.size)
+    }
+}
 
 class AuthStore(
     private val dataStore: DataStore<Preferences>,
@@ -35,11 +72,23 @@ class AuthStore(
 
     private val mutex = Mutex()
 
+    /**
+     * 读凭据。任何**损坏**都必须在这里被吞掉并转成 `handleCorruption()`，
+     * 不允许异常穿透到 `ScheduleStateStore.load()` / `RefreshCoordinator`：
+     * 目前覆盖 Keystore 类（AEADBadTag / KeyStore / GeneralSecurity）、反序列化
+     * （SerializationException）与密文结构损坏（IllegalArgumentException /
+     * IndexOutOfBoundsException，见 [AuthBlobCodec]）。
+     */
     override suspend fun read(): AuthCredential? = withContext(io) {
         mutex.withLock {
             val blob = dataStore.data.first()[KEY_CIPHER] ?: return@withLock null
             try {
                 AppJson.decodeFromString(AuthCredential.serializer(), decrypt(blob))
+            } catch (e: SerializationException) {
+                // 必须排在 IllegalArgumentException 之前：SerializationException 是它的子类
+                Log.w(TAG, "凭据反序列化失败，清凭据并标记重导入", e)
+                handleCorruption()
+                null
             } catch (e: AEADBadTagException) {
                 Log.w(TAG, "Keystore 解密失败（AEADBadTag），清凭据并标记重导入", e)
                 handleCorruption()
@@ -52,8 +101,15 @@ class AuthStore(
                 Log.w(TAG, "解密异常，清凭据并标记重导入", e)
                 handleCorruption()
                 null
-            } catch (e: SerializationException) {
-                Log.w(TAG, "凭据反序列化失败，清凭据并标记重导入", e)
+            } catch (e: IllegalArgumentException) {
+                // 结构损坏（非法 Base64 / blob 过短 / ivSize 越界 / 空密文）：归入凭据损坏，
+                // 与 AEADBadTag 同一处置。漏了这条会让坏数据直接打崩 load()/RefreshCoordinator。
+                Log.w(TAG, "凭据结构损坏，清凭据并标记重导入", e)
+                handleCorruption()
+                null
+            } catch (e: IndexOutOfBoundsException) {
+                // 防御：任何未覆盖的越界下标都按损坏处理，不再向调用方抛
+                Log.w(TAG, "凭据字节越界，清凭据并标记重导入", e)
                 handleCorruption()
                 null
             }
@@ -94,20 +150,12 @@ class AuthStore(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        val iv = cipher.iv
-        require(iv.size < 256) { "IV 长度异常" }
-        val packed = ByteArray(1 + iv.size + ct.size)
-        packed[0] = iv.size.toByte()
-        System.arraycopy(iv, 0, packed, 1, iv.size)
-        System.arraycopy(ct, 0, packed, 1 + iv.size, ct.size)
-        return Base64.encodeToString(packed, Base64.NO_WRAP)
+        return BASE64_ENCODER.encodeToString(AuthBlobCodec.pack(cipher.iv, ct))
     }
 
+    /** 结构校验在 [AuthBlobCodec.unpack] 内完成；结构损坏抛 IllegalArgumentException，由 [read] 归类。 */
     private fun decrypt(blob: String): String {
-        val packed = Base64.decode(blob, Base64.NO_WRAP)
-        val ivSize = packed[0].toInt() and 0xFF
-        val iv = packed.copyOfRange(1, 1 + ivSize)
-        val ct = packed.copyOfRange(1 + ivSize, packed.size)
+        val (iv, ct) = AuthBlobCodec.unpack(BASE64_DECODER.decode(blob))
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_BITS, iv))
         return String(cipher.doFinal(ct), Charsets.UTF_8)
@@ -130,12 +178,20 @@ class AuthStore(
         return generator.generateKey()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "AuthStore"
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         const val KEY_ALIAS = "telecom_flow_auth"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TAG_BITS = 128
+
+        /**
+         * 与旧实现 `android.util.Base64` + `NO_WRAP` 的输出逐字节一致（标准字母表、带 padding、
+         * 不换行），存量密文可直接解。换成 JDK 实现是为了**可测**：mockable android.jar 下
+         * `android.util.Base64.decode` 返回 null，结构损坏矩阵无法在 JVM 单测里覆盖。
+         */
+        val BASE64_ENCODER: Base64.Encoder = Base64.getEncoder()
+        val BASE64_DECODER: Base64.Decoder = Base64.getDecoder()
         val KEY_CIPHER = stringPreferencesKey("credential_cipher")
     }
 }

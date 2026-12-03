@@ -17,7 +17,9 @@
 | 流量 `null` | 破折号 | `—` |
 | 语音 | 整数分钟，无空格 | `6002分钟` |
 | 金额 | 原样去尾零 + `元`；空串/空白 → `—`；非数字原样保留 | `5175.1元` / `0元` |
-| 百分比 | 四舍五入整数 + `%` | `9%` |
+| 百分比 | 整数百分比四舍五入 + `%`（`pctText`） | `9%` / `72%` |
+| 偏差（带符号） | 一位小数 + 符号 + `%`（`signedPctText`，`Locale.ROOT`） | `+8.5%` / `+0.0%` / `-2.0%` |
+| 短信剩余 | 整数 + `条`；接口无短信节点（`null`）→ `运营商未提供`，不写 0 | `100条` / `运营商未提供` |
 | 时间陈旧度 | `<1 分钟`→`刚刚更新`；`<60`→`N 分钟前`；否则 `N 小时前`；`null`→`尚无数据` | `3 分钟前` |
 
 函数一览（都在 `ui/Format.kt`）：
@@ -26,13 +28,19 @@
 Long?.flowText(): String      // GB/MB 自适应，唯一实现；kbText()/gbText() 是它的别名
 Int?.minuteText(): String     // "6002分钟"；负数按 0
 String?.yuanText(): String    // "5175.1元"；null/空串 → "—"
-Double?.pctText(): String     // "9%"
-Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" / "尚无数据"
+Double?.pctText(): String       // "9%"（整数百分比）
+Double?.signedPctText(): String // "+8.5%" / "-2.0%"（偏差专用）
+Int?.smsText(): String          // "100条" / "运营商未提供"
+FlowItem.detailLine(): String   // "已用 7.23GB ／ 剩余 77.30GB/84.53GB"
+Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前" / "尚无数据"
 ```
 
 禁止事项：
 
-- 禁止在 UI / 通知 / 小组件里出现 `"%.1f MB"` / `"%.2f GB"` 之类的格式化（历史实现已清除）。
+- 禁止在 UI / 通知 / 小组件里出现 `"%.1f MB"` / `"%.2f GB"` 之类的格式化（已清除）。
+- 百分比同一口径：`PlanCalculator` 只返回 `Double` 与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类字面量；
+  用量占比用 `pctText()`、偏差用 `signedPctText()`，唯一消费点是 `PlanCard` 的「已用 x% · 偏差 +y%」
+  （环形进度是 `Float` 比例，不渲染百分比文本）。
 - 禁止 `Double` 参与金额比较或计算（金额是字符串，需要比较时转 `BigDecimal` / 分）。
 - 通知与小组件必须调同一组函数，理由见 §6、§7。
 
@@ -41,12 +49,17 @@ Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" 
 自上而下：
 
 1. **横幅区**（条件出现，可多条）
-2. **主卡片**：剩余通用流量（超大字号）+ 环形进度 + 状态标签 + 「距月底 x天 · 日均可用 y」
-   + 「已用 X / 更新时间」+ 「剩余通用语音 / 已用」+ 「当前欠费」+ 专用语音（有则单列）+ 号码
+2. **主卡片**（剩余通用流量 + 环形进度 + 状态标签 + 原值行）：剩余通用流量（超大字号）+ 环形进度
+   + 状态标签 + 「距月底 x天 · 日均可用 y」+ 以下原值行，自上而下：已用 / 更新时间、剩余通用语音（通用 / 已用）、
+   当前欠费（`arrearYuan`）、账户余额原值（`balanceYuan`）、短信剩余（`短信剩余 运营商未提供`）、
+   套餐总量（`totalAmount` 已用 / 派生总量）、专用流量（`specialAmount` 已用 / 剩余）、
+   专用语音剩余（`voiceDedicatedBalanceMin`，有值才渲染）、号码
 3. **操作行**：「立即刷新」+「导入 token」
 4. **反馈文案**（点刷新后的真实结果，见 §3）
 5. **计算层卡片 `PlanCard`**：状态标签 + 「已用 x% · 偏差 +y%」+ 预测文案 + 趋势文案
-6. **流量包明细列表**：每条 `title` + `leftTitle/leftTitleHh` / `rightTitle/rightTitleHh`
+6. **流量包明细列表**：每条 `title` + `detailLine()`，即 `leftTitle` / `leftTitleHh`、
+   `rightTitle` / `rightTitleHh`、`rightTitleEnd` 三组原样文案拼接；`title` 为空显示 `—`，
+   `rightTitleEnd` 缺失时不追加、不留尾随空格，不出现字面量 `null`
 
 关键实现细节：
 
@@ -107,10 +120,14 @@ Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" 
 |---|---|
 | `NoTotal`（缺字段 / `total` 为 null） | 数据不完整，暂不预测 |
 | `Metered`（接口**明确**给 `total == 0`） | 按量计费/不限量，无预测 |
-| `TooEarly`（`elapsedDays < 2`） | 本月初，暂不预测 |
+| `Exhausted`（`commonOverKb > 0` 或 `commonBalanceKb <= 0`，正常即 `== 0`） | 本月通用流量已用尽 |
 | `MonthAlmostOver`（`remainDays < 0.5`） | 本月剩余不足半天 |
+| `TooEarly`（`elapsedDays < 2`） | 本月初，暂不预测 |
 | `Value(exhaustDate != null)` | 按当前速度，预计 M 月 D 日左右用尽 |
-| `Value(exhaustDate == null)` | 按当前速度，月底剩余约 x GB |
+| `Value(exhaustDate == null)` | 按当前速度，月底剩余约 x（`flowText()`） |
+
+判定顺序固定（先命中先返回）：`NoTotal` → `Metered` → `Exhausted` → `MonthAlmostOver` → `TooEarly` → `Value`；
+`Exhausted` 优先于两个日期类分支，已用尽时不再叠加「月初」或「剩余不足半天」。
 
 趋势文案（`PlanCalculator.trendText`）：`HIGH` 最近 3 天用量偏高 / `NORMAL` 最近 3 天用量正常 /
 `UNKNOWN` 日均可用未知无法比较 / `INSUFFICIENT` 快照不足，暂不评估趋势。
@@ -123,7 +140,7 @@ Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" 
 |---|---|
 | 刷新间隔 | 15 / 30 / 60 分钟三按钮，当前值按钮禁用；写入 `AppGraph.applyInterval` |
 | 夜间静默 `0:00–7:00` | 开关；写入 `setQuietHours` |
-| 常驻通知 | 开关；关闭时显示"不建常驻通知、不启前台服务，但定时刷新继续"；开启且无权限时显示降级说明 +「去系统设置开启通知」 |
+| 常驻通知 | 开关；关闭时显示"不建常驻通知、不启前台服务，但定时刷新继续"；开启且无权限时显示降级说明 +「去系统设置开启通知」；用户打开开关时由开关回调发起一次系统请求（用户主动动作，不走 §6 的自动五条件门） |
 | 精确刷新（需系统授权） | 开关 + 「打开精确闹钟授权页」；实时标注"可用 / 已回落 `setAndAllowWhileIdle`" |
 | 电池优化白名单引导 | 只跳系统列表页，不静默申请 |
 | 重新导入 token | 跳导入页；`needsReimport` 时附说明 |
@@ -145,10 +162,23 @@ Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" 
 | `enabled=true && canPost=true` | `SHOW` | 展示/更新常驻通知 |
 | `enabled=true && canPost=false` | `SKIP_PERMISSION_DENIED` | 按"关"降级：`cancel()` + 一条日志，**绝不**调权限请求 |
 
+通知 id（唯一出处 `notify/NotificationIds.kt`）：常驻 `1001`、重导入提醒 `1002`。
+撤销规则由纯函数 `cancelIdsFor(NotifyAction)` 一处判定：
+
+| 动作 | 撤销的 id |
+|---|---|
+| `SHOW`（常驻通知成功重建） | `1002` |
+| `CANCEL` / `SKIP_PERMISSION_DENIED`（通知关闭 / 权限被拒降级） | `1001` + `1002` |
+
 权限语义（`POST_NOTIFICATIONS`，Android 13+）：
 
-- 只在**前台 Activity 可见**时申请：首次开启开关、或首次刷新成功后由 `MainActivity` 发起一次。
-- 后台 Worker 只**检测**授权状态并降级；被拒后不反复弹窗，改由首页横幅与设置页给入口与说明。
+- 请求的**唯一条件**（五条全成立）：① Activity 在前台组合内（`scheduleState` 尚未读到时视为未就绪）；
+  ② 已出现首次成功数据（`fetchedAt != null`）；③ `notificationsEnabled == true`；④ 当前未授权；
+  ⑤ `notificationPermissionAsked == false`。
+- 申请**前**先置 `ScheduleState.notificationPermissionAsked = true`：内存标志立即生效、异步落盘（不 await），随后调起系统请求；
+  被拒后**不再自动弹窗**（标记持久化，跨进程生效，不依赖 `rememberSaveable`）。
+  极窄窗口内进程被杀（落盘完成前崩溃）可能重问一次，属可接受取舍。
+- 后台 Worker 只**检测**授权状态并降级，绝不调起权限请求；改由首页横幅与设置页给入口与说明。
 - 通知权限状态**不影响** `ScheduleState` 与 `AlarmScheduler`。
 
 ## 7. 桌面小组件（`widget/FlowWidget.kt`）
@@ -172,7 +202,9 @@ Instant?.agoText(now): String // "刚刚更新" / "3 分钟前" / "2 小时前" 
 - 唯一入口：一个多行文本框 + 「导入」按钮。提示语明确"把电脑端 get_token.py 打印的 JSON 粘贴到这里（唯一导入路径）"。
 - 点导入立即调 `PayloadParser.parse(text, now)`：
   - `Rejected` → 显示 `字段 + 原因`，**旧凭据保持原样**，页面不清空（便于修正重试）。
-  - `Ok` → 写凭据 → 复位调度状态 → 立即重排 alarm → 显示「已导入号码」+ 可选警告（可选字段回落提示）→ 清空输入框。
+  - `Ok` → `AppGraph.importCredential()` 三步写序（`NonCancellable`，页面退出 / 切 Tab 不中断）：
+    ① 写凭据 → ② 复位调度状态并写 `acknowledgedImportId` → ③ 立即重排 alarm →
+    显示「已导入号码」+ 可选警告（可选字段回落提示，含 `userAgent` 非法回落）→ 清空输入框。
 - **剪贴板清理规则**：仅当当前主剪贴板文本与刚导入的 JSON **全等**时才 `clearPrimaryClip()`；
   内容不同则不动（避免清掉用户其它内容）。
 - 不读取剪贴板自动填充、不请求剪贴板权限：自动化导入不可靠（设备输入法会把 `"`/`:` 变成智能标点），
