@@ -159,7 +159,7 @@ grep -c "1[3-9][0-9]\{9\}" tools/fixtures/*.json     # 期望全部 0（grep 退
 | `tools/.env` | 权限 `600`，已 gitignore；文件内是 `TELECOM_PHONE` / `TELECOM_PWD`（可选 `TELECOM_DEVICE_MODEL`） |
 | `tools/token_v2.json` | 权限 `600`，已 gitignore；含 token，等同账号凭据 |
 | 短信状态与图形码 | `~/.cache/telecom-flow/`（`0700`），不入库 |
-| 签名 keystore | 路径与密码走环境变量（如 `KEYSTORE_PATH` / `KEYSTORE_PASSWORD`）；`*.jks`、`*.keystore`、`keystore.properties` 已 gitignore |
+| 签名 keystore | 默认用 `$HOME/.android/debug.keystore`（与设备已装包同证书）；改独立证书时写 `android/keystore.properties`（已 gitignore、权限 600）的 `storeFile` / `storePassword` / `keyAlias` / `keyPassword`；`*.jks`、`*.keystore` 同样已 gitignore。流程见 `operations.md` §6.1 |
 | 真机日志 / dumpsys | `*.log`、`logcat*.txt` 已 gitignore；正文引用只留序列号后 6 位 |
 
 `git check-ignore` 可用于确认某个文件确实被忽略：

@@ -914,17 +914,33 @@ android {
     compileSdk = 37
     buildFeatures { buildConfig = true }                 // AGP 8+ 默认关闭，buildConfigField 需要显式开启
     defaultConfig { minSdk = 36; targetSdk = 37; ndk { abiFilters += "arm64-v8a" } }
+    signingConfigs {                                     // 需 import java.util.Properties
+        create("release") {                              // 默认回落 debug 证书：与设备已装包同证书，install -r 原地升级、数据保留
+            val propsFile = rootProject.file("keystore.properties")   // 可选，已 gitignore、权限 600
+            if (propsFile.exists()) {
+                val props = Properties().apply { propsFile.inputStream().use { load(it) } }
+                storeFile = rootProject.file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            } else {
+                storeFile = File(System.getProperty("user.home"), ".android/debug.keystore")
+                storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+            }
+        }
+    }
     buildTypes {
         debug   { buildConfigField("boolean", "RAW_CACHE_ENABLED", "true")  }
         release {                                        // AGP R8 混淆 + 裁剪
             isMinifyEnabled = true; isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "RAW_CACHE_ENABLED", "false")
+            signingConfig = signingConfigs.getByName("release")   // 发布产物已签名，不再产出 unsigned
         }
         create("releaseLike") {                          // 只作 N6 的 BuildConfig/RAW_CACHE 与可 run-as 证据，不是 R8 证据
             initWith(getByName("release"))               // 与 release 同一套 minify/shrink/RAW_CACHE_ENABLED=false
             isDebuggable = true                          // ⚠️ AGP 9：debuggable=true 会关闭 R8（构建期给 DEBUGGABLE_AND_MINIFIED_ENABLED 警告）
-            signingConfig = signingConfigs.getByName("debug")  // debug 签名只用于本机 M1–M2 安装验证；M7 发布包仍用 release keystore（env 注入）
+            signingConfig = signingConfigs.getByName("debug")  // 取证变体固定 debug 签名；release 走 signingConfigs.release
         }
         // buildConfigField("boolean", "DEBUG_TOOLS_ENABLED", ...)：debug=true；release 与 releaseLike=false。
         // 契约：它只允许控制「原始响应落盘 / 调试入口」这类本地诊断开关，不得改变调度与出网语义。
@@ -933,6 +949,7 @@ android {
 }
 ```
 `releaseLike` 与 release 共用 `RAW_CACHE_ENABLED=false`，只把 `debuggable` 打开以便 `run-as` 断言 `cache/last_raw.json` 不存在；真 release 另断言 `debuggable=false`（`apkanalyzer manifest print`），二者配置同源。
+签名：`signingConfigs.release` 缺省回落 `$HOME/.android/debug.keystore`（`CN=Android Debug`，与设备已装包同证书），存在 `android/keystore.properties`（gitignore，600）时用四键覆盖，代码无需改动；`release` 已配 `signingConfig`，产物是 `app-release.apk` 而非 `unsigned`（AGP 只对配置了 `signingConfig` 的 buildType 签名）。
 `minSdk = 36` 是刻意选择：首版只服务这台 Android 17 设备。Android 16 仅尽力安装、不保证运行、不设兼容验收；Android 15 及更低版本不支持（`minSdk 36` 装不上），不写低版本测试承诺。依赖纪律：只用 `material-icons-core`，**禁止** `material-icons-extended`；图标用自绘或少量 vector；无第三方云端服务与统计/推送/广告 SDK。
 `releaseLike` 与 `release` 的证据分工（v1.4）：`releaseLike` 只证明 `RAW_CACHE_ENABLED=false`、`BuildConfig` 取值与「可 `run-as` 取证」；**R8 裁剪 / `kotlinx.serialization` 存活 / 体积门禁只认 `:app:assembleRelease` 的产物**，因为 AGP 9 下 `isDebuggable = true` 会让 R8 不生效。
 
@@ -944,7 +961,7 @@ android {
 |---|---|
 | 服务密码 | 只从环境变量或 `getpass` 读取；**禁止**命令行参数、日志、shell history、仓库文件 |
 | `token_v2.json` | `chmod 600`，所在目录进 `.gitignore`（含 `tools/.env`） |
-| 签名 keystore 与密码 | 路径/密码走环境变量（如 `KEYSTORE_PATH` / `KEYSTORE_PASSWORD`），`*.jks`、`*.keystore`、`keystore.properties` 进 `.gitignore` |
+| 签名 keystore 与密码 | `signingConfigs.release` 默认回落 `$HOME/.android/debug.keystore`（与设备已装包同证书，`install -r` 保数据）；可选 `android/keystore.properties`（已 gitignore、权限 600）用 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 四键覆盖。换独立证书需卸载一次（清 datastore 与凭据），步骤见 `docs/operations.md` §6.1 |
 | fixtures | 真实响应脱敏后才能入库：手机号、token、姓名、任何账号标识替换为占位符 |
 | `cacheDir/last_raw.json` | 仅 `RAW_CACHE_ENABLED=true` 的 debug 写 app-private 目录；`releaseLike`（`debuggable=true`）与 release 均为 `false`，不写（N6） |
 | 备份 | `allowBackup="false"` + `dataExtractionRules`：`cloud-backup` 与 `device-transfer` 都排除 `datastore/auth.preferences_pb`；不承诺单靠 `bmgr` 能证明所有厂商 D2D 行为 |
