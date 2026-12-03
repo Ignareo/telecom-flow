@@ -6,21 +6,20 @@ import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
-import kotlin.math.roundToLong
 
 /**
  * 显示层唯一格式化出口（PLAN §9 显示口径；UI 与小组件共用，不许各算一套）。
  *
- * 规格（与官方小程序同屏文案一致，数值与单位之间**不留空格**）：
- * - 流量：≥1GB → 两位小数去尾零 `77.31GB` / `77.3GB` / `7.23GB` / `0GB`；<1GB → 整数 MB `512MB`；null → `—`
- * - 语音：整数 `6002分钟`；null → `—`
- * - 金额：原样去尾零 `5175.1元` / `0元`；null → `—`
- * - 百分比：整数 `9%`（`pctText`）；带符号一位小数 `+8.5%` / `-2.0%`（`signedPctText`）；null → `—`
- * - 短信剩余：整数 `100条`；接口无该节点 → `运营商未提供`（不写 0）
+ * 规格 v1.6（按设计原型对齐，数值与单位之间留一个空格）：
+ * - 流量：≥1GB → 两位小数去尾零 `77.31 GB` / `77.3 GB` / `7.23 GB` / `0 GB`；<1GB → 整数 MB `512 MB`；null → `—`
+ * - 语音：整数 `6002 分钟`；null → `—`
+ * - 金额：原样去尾零 `5175.1 元` / `0 元`；null/空串 → `—`
+ * - 百分比：一位小数去尾零 `8.8%` / `9%`（`pctText`）；带符号一位小数 `+8.5%` / `-2.0%`（`signedPctText`）；null → `—`
+ * - 短信剩余：整数 `100 条`；接口无该节点 → `运营商未提供`（不写 0）
  */
 private const val DASH = "—"
 
-/** 两位小数、去尾零、无单位空格；`0.00` → `0`。 */
+/** 两位小数、去尾零；`0.00` → `0`。单位空格由各函数拼接处统一加。 */
 private fun BigDecimal.trimmed(): String =
     setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
@@ -32,13 +31,13 @@ fun Long?.flowText(): String {
     if (this == null) return DASH
     val kb = if (this < 0L) 0L else this
     val gbThreshold = 1024L * 1024L
-    // 0 按规格显示 `0GB`（不是 0MB）：运营商给 0 就是「没有剩余」
+    // 0 按规格显示 `0 GB`（不是 0 MB）：运营商给 0 就是「没有剩余」
     return if (kb == 0L || kb >= gbThreshold) {
         val gb = BigDecimal.valueOf(kb).divide(BigDecimal.valueOf(gbThreshold)).trimmed()
-        gb + "GB"
+        "$gb GB"
     } else {
         val mb = BigDecimal.valueOf(kb).divide(BigDecimal.valueOf(1024), 0, RoundingMode.HALF_UP)
-        mb.toPlainString() + "MB"
+        "${mb.toPlainString()} MB"
     }
 }
 
@@ -47,17 +46,19 @@ fun Long?.kbText(): String = flowText()
 
 fun Long?.gbText(): String = flowText()
 
-fun Int?.minuteText(): String = if (this == null) DASH else "${if (this < 0) 0 else this}分钟"
+fun Int?.minuteText(): String = if (this == null) DASH else "${if (this < 0) 0 else this} 分钟"
 
 /** 金额：接口原样字符串（元），去尾零后加「元」；null/空串 → `—`。 */
 fun String?.yuanText(): String {
     if (this == null || this.isBlank()) return DASH
     val parsed = toBigDecimalOrNull()
     val body = if (parsed == null) trim() else parsed.trimmed()
-    return body + "元"
+    return "$body 元"
 }
 
-fun Double?.pctText(): String = if (this == null) DASH else "${(this * 100).roundToLong()}%"
+/** 用量占比：一位小数、去尾零（v1.6 原型口径）；`0.088` → `8.8%`，`0.09` → `9%`。 */
+fun Double?.pctText(): String = if (this == null) DASH else
+    BigDecimal.valueOf(this * 100).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "%"
 
 /**
  * 带符号百分比（偏差）：`+8.5%` / `+0.0%` / `-2.0%`；null → `—`。
@@ -69,7 +70,7 @@ fun Double?.signedPctText(): String =
     if (this == null) DASH else String.format(Locale.ROOT, "%+.1f%%", this * 100)
 
 /** 短信剩余（条）：接口没有短信节点时为 null → `运营商未提供`，不当 0 展示。 */
-fun Int?.smsText(): String = if (this == null) "运营商未提供" else "${this}条"
+fun Int?.smsText(): String = if (this == null) "运营商未提供" else "$this 条"
 
 /**
  * 流量包明细单行文案（PLAN §9）：`已用 7.23GB ／ 剩余 77.30GB/84.53GB`。

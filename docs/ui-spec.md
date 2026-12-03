@@ -5,21 +5,21 @@
 页面：`ui/AppRoot.kt`（三页导航）、`ui/HomeScreen.kt`、`ui/ImportScreen.kt`、`ui/SettingsScreen.kt`。
 计算口径：`plan/PlanCalculator.kt`（等级 / 日均 / 预测 / 文案 / 色值），见 `PLAN.md` §11。
 
-## 1. 显示口径 v1.5（唯一实现 `ui/Format.kt`）
+## 1. 显示口径 v1.6（唯一实现 `ui/Format.kt`）
 
-规则：**数值与单位之间不留空格**。
+规则：**数值与单位之间留一个空格**（v1.6 按设计原型对齐）。
 
 | 类别 | 规则 | 示例 |
 |---|---|---|
-| 流量 ≥ 1 GB | 两位小数、去尾零，单位 `GB` | `77.31GB` / `77.3GB` / `7.23GB` |
-| 流量恰好 0 | 显示 `0GB`（不是 `0MB`：运营商给 0 就是"没有剩余"） | `0GB` |
-| 流量 < 1 GB 且 > 0 | 整数 `MB`（四舍五入） | `512MB` / `1023MB` / `1024MB`（1023.9 进位） |
+| 流量 ≥ 1 GB | 两位小数、去尾零，单位 `GB` | `77.31 GB` / `77.3 GB` / `7.23 GB` |
+| 流量恰好 0 | 显示 `0 GB`（不是 `0 MB`：运营商给 0 就是"没有剩余"） | `0 GB` |
+| 流量 < 1 GB 且 > 0 | 整数 `MB`（四舍五入） | `512 MB` / `1023 MB` / `1024 MB`（1023.9 进位） |
 | 流量 `null` | 破折号 | `—` |
-| 语音 | 整数分钟，无空格 | `6002分钟` |
-| 金额 | 原样去尾零 + `元`；空串/空白 → `—`；非数字原样保留 | `5175.1元` / `0元` |
-| 百分比 | 整数百分比四舍五入 + `%`（`pctText`） | `9%` / `72%` |
+| 语音 | 整数分钟 | `6002 分钟` |
+| 金额 | 原样去尾零 + `元`；空串/空白 → `—`；非数字原样保留 | `5175.1 元` / `0 元` |
+| 百分比 | 一位小数去尾零 + `%`（`pctText`） | `8.8%` / `9%` / `72%` |
 | 偏差（带符号） | 一位小数 + 符号 + `%`（`signedPctText`，`Locale.ROOT`） | `+8.5%` / `+0.0%` / `-2.0%` |
-| 短信剩余 | 整数 + `条`；接口无短信节点（`null`）→ `运营商未提供`，不写 0 | `100条` / `运营商未提供` |
+| 短信剩余 | 整数 + `条`；接口无短信节点（`null`）→ `运营商未提供`，不写 0 | `100 条` / `运营商未提供` |
 | 时间陈旧度 | `<1 分钟`→`刚刚更新`；`<60`→`N 分钟前`；否则 `N 小时前`；`null`→`尚无数据` | `3 分钟前` |
 
 函数一览（都在 `ui/Format.kt`）：
@@ -28,7 +28,7 @@
 Long?.flowText(): String      // GB/MB 自适应，唯一实现；kbText()/gbText() 是它的别名
 Int?.minuteText(): String     // "6002分钟"；负数按 0
 String?.yuanText(): String    // "5175.1元"；null/空串 → "—"
-Double?.pctText(): String       // "9%"（整数百分比）
+Double?.pctText(): String       // "8.8%"（一位小数去尾零）
 Double?.signedPctText(): String // "+8.5%" / "-2.0%"（偏差专用）
 Int?.smsText(): String          // "100条" / "运营商未提供"
 FlowItem.detailLine(): String   // "已用 7.23GB ／ 剩余 77.30GB/84.53GB"
@@ -56,9 +56,12 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 3. **不画进度条**（用户明确要求）：首屏无横向轨道 / 环形进度。`timeProgress` / `exhaustProgress`
    保留为计算层 API，当前无 UI 消费点。
 4. **每日用量折线图**：近 7 日 / 本月可切换；点位来自 `SnapshotRules.dailyUsageKb(snapshots, days)`，
-   断档日不产出点（图上留缺口，不填 0）。纯 Canvas 自绘，无新增依赖。快照不足显示引导文案 +
-   `PlanCalculator.trendText()`。
-5. **告警行**：一行 `PlanCalculator.forecastText()` + 色条，不单独占卡。
+   断档日不产出点（图上留缺口，不填 0）。**不满 7 日也画折线**：只要有 1 个点就渲染，不足 2 点才显示引导文案。
+   近 7 日按点位等分定位，本月按 `dayOfMonth / daysInMonth` 比例定位（1 日在左端、月末在右端），
+   刻度与折线共用同一 x 公式。脚注：`SnapshotRules.dailyAverageKb()` 的「7 日均 / 账期第 N 天 · 日均」+「今天」。
+   纯 Canvas 自绘，无新增依赖；趋势判定文案仍取 `PlanCalculator.trendText()`。
+5. **告警行**：一行 `PlanCalculator.alertText()` + 色条，不单独占卡；
+   本月内预计用尽时追加「比月底早 N 天」，跨月 / 无法定位时回落 `forecastText()`。
 6. **操作行**：「立即刷新」+「导入 token」；反馈文案见 §3。
 7. **折叠区**（默认全收起，欠费不露）：「语音、欠费、余额与套餐详情」+「流量包明细」。
    展开后：通用语音（剩余 / 已用）、当前欠费、账户余额、短信剩余、套餐总量、专用流量、专用语音、号码；
@@ -69,8 +72,9 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 - 时间读取一律 `graph.clock.now()`；前台每 30 秒 tick 一次（`NOW_TICK_MILLIS = 30_000`），
   「xx 分钟前」与过期横幅不需重建即可更新。
 - 状态色来自 `PlanCalculator.statusColorArgb`，**颜色只是辅助，必须同时有文字标签**。
-- 深浅双主题跟随系统 `isSystemInDarkTheme()`，语义色在 `ui/Theme.kt#AppColors`：玉色=剩余 / 安全、
-  琥珀=今日用量、珊瑚=告警 / 预计用尽；不持久化主题开关（不动 `ScheduleState`）。
+- 深浅双主题默认跟随系统 `isSystemInDarkTheme()`，首页顶部「浅色 / 深色」可手动切换；
+  状态用 `rememberSaveable` 存在 UI 会话内（跨配置变更），**不落盘、不动 `ScheduleState`**。
+  语义色在 `ui/Theme.kt#AppColors`：玉色=剩余 / 安全、琥珀=今日用量、珊瑚=告警 / 预计用尽。
 - `summary == null` 时显示「尚无数据」+ 引导文案（先去导入）。
 
 ### 2.1 四类横幅（条件严格互斥/独立）

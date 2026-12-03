@@ -643,9 +643,9 @@ data class DailySnapshot(
 序列化格式（自定义 `KSerializer`，不新增依赖）：`Instant` ↔ ISO-8601 UTC 字符串；`LocalDate` ↔ `yyyy-MM-dd`；`Duration` ↔ 毫秒 `Long`。全部时间类型用 `java.time`（`minSdk 36` 原生支持），**不引入 `kotlinx-datetime`**。
 
 ## 9. UI
-**显示口径（v1.5）**：数值与单位之间不留空格；流量 ≥1GB 用两位小数去尾零（`77.31GB` / `7.23GB` / `0GB`），<1GB 用整数 MB（`512MB`）；语音整数分钟（`6002分钟`）；金额去尾零（`5175.1元`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
+**显示口径（v1.6）**：数值与单位之间留一个空格；流量 ≥1GB 用两位小数去尾零（`77.31 GB` / `7.23 GB` / `0 GB`），<1GB 用整数 MB（`512 MB`）；语音整数分钟（`6002 分钟`）；金额去尾零（`5175.1 元`）；短信整数条（`100 条`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
 
-**百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出整数百分比（如 `72%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是首页「今日已用」行右端的占比；`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
+**百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出一位小数去尾零（如 `8.8%` / `9%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是首页「今日已用」行右端的占比；`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
 
 **首页**（信息三层：读数 → 轨道 / 趋势 → 折叠区）
 
@@ -984,4 +984,5 @@ android {
 | v1.4 | ① 语音主口径改为「通用语音」（`voiceBars` 中含「通用」的条目），欠费改取 `arrear` 优先；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§5.3、§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据；**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。 |
 | v1.5 | ① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）。② 追认 `DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。 |
 | v1.6 | ① `userAgent` 限可见 ASCII `0x20–0x7E`，非法即回落默认值；请求构造侧同样兜底且异常不穿透 `query()`（§5.5）。② 导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）；`ScheduleState` 新增 `notificationPermissionAsked`；进程内恢复标志在有效导入后失效（§7.8、§8）。③ 通知权限申请唯一条件与 id `1001`/`1002` 撤销规则（§7.6）。④ 重排唯一收口点改为 `RefreshCoordinator.runOnce()` 的 `finally`；接收器两段预算 7000 / 2000 ms（§7.2）。⑤ 快照 `Unchanged` 不改键值、不承诺零磁盘写（§8）。⑥ 首页次级卡片实际渲染项写实；百分比口径扩展 `pctText()` / `signedPctText()`（§9、§11.2）。⑦ 预测新增 `ForecastState.Exhausted` 并固定判定顺序（§11.3）。⑧ `clockRewound` 与 `toItem()` 单侧文案两条口径写为冻结项（§7.2、§8）。 |
+| v1.8 | 按设计原型统一显示口径（v1.6）：数值与单位间留一个空格、`pctText()` 一位小数去尾零；告警文案新增「比月底早 N 天」（`PlanCalculator.alertText`）；趋势卡补「日均 / 今天」脚注与不满 7 日也画折线；主题可手动切换（`rememberSaveable`，不动 `ScheduleState`）；本月视图 x 按日期比例定位（§9）。 |
 | v1.7 | 首页信息层级重排为「读数 → 趋势 → 折叠区」：新增今日读数（接口无 today 字段，由 `SnapshotRules.todayUsedKb()` 从当天首条快照派生，缺口 / 负差 → `—`，界面标注口径）、自绘每日用量折线图（近 7 日 / 本月可切换，点位来自 `SnapshotRules.dailyUsageKb()`，断档留缺口不填 0）；欠费与账户细节默认收起。深浅双主题跟随系统，语义色集中在 `ui/Theme.kt#AppColors`，不动 `ScheduleState`（§9、§11.1）。v1.7 微调：用户确认删除进度条，占比改为「今日已用」行右端的 30 级字号；剩余 60 级、今日 40 级。`timeProgress` / `exhaustProgress` 保留为计算层 API，当前无 UI 消费点。 |

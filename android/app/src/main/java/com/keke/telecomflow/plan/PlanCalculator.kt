@@ -180,6 +180,22 @@ object PlanCalculator {
         } ?: "按当前速度，月底剩余约 " + forecast.projectedBalanceKb.roundToLong().flowText()
     }
 
+    /**
+     * 首页告警文案（原型口径）：预计用尽日 + 比月底早几天。
+     * 「早 N 天」= 当月天数 − 预计用尽日；仅当用尽日落在本月且早于月底时追加，
+     * 否则回落到 [forecastText]，不做跨月猜测。
+     */
+    fun alertText(forecast: ForecastState?, daysInMonth: Int, now: Instant, zone: ZoneId = CN_ZONE): String {
+        val base = forecastText(forecast)
+        val exhaust = (forecast as? ForecastState.Value)?.exhaustDate ?: return base
+        val localNow = now.atZone(zone).toLocalDate()
+        // 只在本月内、且确实早于月底时说「早 N 天」；跨月 / 月末当天不追加
+        if (exhaust.monthValue != localNow.monthValue || exhaust.year != localNow.year) return base
+        val early = daysInMonth - exhaust.dayOfMonth
+        if (early <= 0) return base
+        return "按当前速度，预计 ${exhaust.monthValue} 月 ${exhaust.dayOfMonth} 日用尽，比月底早 $early 天"
+    }
+
     /** 趋势提示文案（§3.6）：只用 `TrendView.level`，不在这里重算用量。 */
     fun trendText(level: com.keke.telecomflow.data.TrendLevel): String = when (level) {
         com.keke.telecomflow.data.TrendLevel.HIGH -> "最近 3 天用量偏高（均高于日均可用 1.5 倍）"

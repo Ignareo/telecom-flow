@@ -55,15 +55,15 @@ class RealApiProbeTest {
         println("流量包条数    ${summary.items.size}")
 
         // 口径断言（数值会随真实用量漂移，这里只断言「渲染规则」与「字段取到了」）
-        // v1.5（PLAN §9）：无单位空格，GB 两位小数去尾零；分钟为整数 + 「分钟」
+        // v1.6（PLAN §9）：单位前留一个空格，GB 两位小数去尾零；分钟为整数 + 「 分钟」
         assertTrue(
-            "剩余流量显示串不符合 v1.5 口径：${summary.commonBalanceKb.gbText()}",
-            Regex("""\d+(\.\d{1,2})?GB""").matches(summary.commonBalanceKb.gbText()),
+            "剩余流量显示串不符合 v1.6 口径：${summary.commonBalanceKb.gbText()}",
+            Regex("""\d+(\.\d{1,2})? GB""").matches(summary.commonBalanceKb.gbText()),
         )
         assertNotNull("arrear 未取到（balance 与 arrear 都为空）", summary.arrearYuan)
         assertTrue(
-            "语音显示串不符合 v1.5 口径：${summary.voiceGeneralBalanceMin.minuteText()}",
-            Regex("""\d+分钟""").matches(summary.voiceGeneralBalanceMin.minuteText()),
+            "语音显示串不符合 v1.6 口径：${summary.voiceGeneralBalanceMin.minuteText()}",
+            Regex("""\d+ 分钟""").matches(summary.voiceGeneralBalanceMin.minuteText()),
         )
     }
 }

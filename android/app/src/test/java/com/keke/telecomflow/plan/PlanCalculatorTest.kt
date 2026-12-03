@@ -74,7 +74,7 @@ class PlanCalculatorTest {
         assertNull(status.usagePct)
         // 「接口明确给 0」与「缺失 null」的文案必须不同：0 → 按量计费；null → 数据不完整
         assertEquals("按量计费/不限量，无预测", PlanCalculator.forecastText(PlanCalculator.forecastState(s, elapsed, days, now)))
-        assertEquals("0GB", 0L.gbText())          // 接口明确给 0 → 显示 0GB
+        assertEquals("0 GB", 0L.gbText())          // 接口明确给 0 → 显示 0GB
         assertEquals("—", (null as Long?).gbText())   // 缺失 → 显示「—」，两者可区分
     }
 
@@ -94,7 +94,7 @@ class PlanCalculatorTest {
             }
         }
         assertEquals("—", nulls.commonTotalKb.gbText())
-        assertEquals("0GB", zeros.commonTotalKb.gbText())
+        assertEquals("0 GB", zeros.commonTotalKb.gbText())
     }
 
     // ---- N13：超量优先级 ----
@@ -207,6 +207,24 @@ class PlanCalculatorTest {
     }
 
     @Test
+    fun alertText_addsDaysEarlyOnlyForExhaustThisMonth() {
+        val exhaustNow = Instant.parse("2026-12-03T04:00:00Z")   // 12-03 CST
+        val value = ForecastState.Value(
+            projectedUsedKb = 0.0,
+            projectedBalanceKb = -1.0,
+            exhaustDate = java.time.LocalDate.of(2026, 12, 28),
+        )
+        assertEquals(
+            "按当前速度，预计 12 月 28 日用尽，比月底早 3 天",
+            PlanCalculator.alertText(value, 31, exhaustNow),
+        )
+        // 跨月不追加「早 N 天」，回落 forecastText
+        val crossMonth = value.copy(exhaustDate = java.time.LocalDate.of(2027, 1, 2))
+        assertTrue(PlanCalculator.alertText(crossMonth, 31, exhaustNow).startsWith("按当前速度，预计"))
+        assertEquals(false, PlanCalculator.alertText(crossMonth, 31, exhaustNow).contains("比月底早"))
+    }
+
+    @Test
     fun forecast_surplus_reportsRemainingGb() {
         val s = summary(used = 1L * 1024 * 1024, balance = 100L * 1024 * 1024, over = 0L)
         val state = PlanCalculator.forecastState(s, elapsed, days, now)
@@ -269,23 +287,23 @@ class PlanCalculatorTest {
         assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(noTotal, elapsed, days, now))
     }
 
-    // ---- v1.5 显示口径（PLAN §9：GB/MB 自适应、无单位空格；唯一实现 ui/Format.kt#flowText） ----
+    // ---- v1.6 显示口径（PLAN §9：GB/MB 自适应、单位前留空格；唯一实现 ui/Format.kt#flowText） ----
 
     @Test
-    fun allowanceLine_usesV15FlowText() {
-        assertEquals("日均可用 1GB", PlanCalculator.allowanceLine(1024.0 * 1024.0))
-        assertEquals("日均可用 512MB", PlanCalculator.allowanceLine(512.0 * 1024.0))
+    fun allowanceLine_usesV16FlowText() {
+        assertEquals("日均可用 1 GB", PlanCalculator.allowanceLine(1024.0 * 1024.0))
+        assertEquals("日均可用 512 MB", PlanCalculator.allowanceLine(512.0 * 1024.0))
         assertEquals("日均可用 —", PlanCalculator.allowanceLine(null))   // 缺失仍是「—」，不是 0MB
     }
 
     @Test
-    fun forecastText_surplus_usesV15FlowText() {
+    fun forecastText_surplus_usesV16FlowText() {
         val value = ForecastState.Value(
             projectedUsedKb = 2_097_152.0,
             projectedBalanceKb = 1_572_864.0,
             exhaustDate = null,
         )
-        assertEquals("按当前速度，月底剩余约 1.5GB", PlanCalculator.forecastText(value))
+        assertEquals("按当前速度，月底剩余约 1.5 GB", PlanCalculator.forecastText(value))
     }
 
     @Test
@@ -336,11 +354,11 @@ class PlanCalculatorTest {
     @Test
     fun usageLine_percentagesFollowFormatSpec() {
         val s = summary(used = 1_000L, balance = 9_000L, over = 0L)
-        // 0.085 → 整数 9%；带符号一位小数 +8.5%
+        // 0.085 → 一位小数去尾零 8.5%；带符号一位小数 +8.5%
         val status = PlanStatus(PlanLevel.AMPLE, 0.085, 0.085)
-        assertEquals("已用 9% · 偏差 +8.5%", PlanCalculator.usageLine(s, status))
+        assertEquals("已用 8.5% · 偏差 +8.5%", PlanCalculator.usageLine(s, status))
         val negative = PlanStatus(PlanLevel.AMPLE, 0.085, -0.02)
-        assertEquals("已用 9% · 偏差 -2.0%", PlanCalculator.usageLine(s, negative))
+        assertEquals("已用 8.5% · 偏差 -2.0%", PlanCalculator.usageLine(s, negative))
     }
 
     @Test

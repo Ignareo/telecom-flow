@@ -3,11 +3,13 @@ package com.keke.telecomflow.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
@@ -71,6 +73,8 @@ private enum class ChartRange(val label: String, val days: Int) {
 @Composable
 fun HomeScreen(
     graph: AppGraph,
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     summary: FlowSummary?,
     scheduleState: ScheduleState?,
     notificationGranted: Boolean,
@@ -114,6 +118,17 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    text = if (darkTheme) "浅色" else "深色",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable { onToggleTheme() },
+                )
+            }
+        }
+
         if (showAnyBanner) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,9 +177,20 @@ fun HomeScreen(
             )
         }
 
-        item { TrendCard(graph = graph, summary = summary, now = now) }
+        item {
+            TrendCard(
+                graph = graph,
+                summary = summary,
+                todayUsedKb = SnapshotRules.todayUsedKb(
+                    snapshots = snapshots,
+                    currentUsedKb = summary?.commonUsedKb,
+                    today = now.atZone(CN_ZONE).toLocalDate(),
+                ),
+                now = now,
+            )
+        }
 
-        item { AlertLine(summary = summary, forecast = forecast) }
+        item { AlertLine(summary = summary, forecast = forecast, now = now) }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -304,7 +330,12 @@ private fun HeroCard(
  * 断档日不产出点（图上缺口，不填 0）。纯自绘 Canvas，无新增依赖。
  */
 @Composable
-private fun TrendCard(graph: AppGraph, summary: FlowSummary?, now: Instant) {
+private fun TrendCard(
+    graph: AppGraph,
+    summary: FlowSummary?,
+    todayUsedKb: Long?,
+    now: Instant,
+) {
     var range by remember { mutableStateOf(ChartRange.WEEK) }
     val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())
     val colors = MaterialTheme.colorScheme
@@ -312,7 +343,9 @@ private fun TrendCard(graph: AppGraph, summary: FlowSummary?, now: Instant) {
     val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
     val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
     val trend = SnapshotRules.trendWarning(snapshots, allowance)
+    // 不满 7 日也出点：只要相邻快照有正差就画；不足 2 点才显示引导
     val usage = SnapshotRules.dailyUsageKb(snapshots, range.days)
+    val averageKb = SnapshotRules.dailyAverageKb(snapshots, range.days)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -335,23 +368,44 @@ private fun TrendCard(graph: AppGraph, summary: FlowSummary?, now: Instant) {
             }
             if (usage.isEmpty()) {
                 Text(
-                    text = "快照不足，暂不画趋势。连续刷新几天后即可看到每日用量。",
+                    text = "还没有每日用量点。多刷新几次，攒够两天的快照就能看到折线。",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
             } else {
-                UsageChart(points = usage, primary = colors.primary, secondary = colors.secondary, muted = colors.onSurfaceVariant)
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    usage.forEach { point ->
-                        Text(
-                            text = "${point.date.monthValue}/${point.date.dayOfMonth}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                            color = colors.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
-                        )
+                // 本月视图按日期在账期中的位置定位（1 日在左端、月末在右端），
+                // 近 7 日视图按点位等分定位；刻度与折线共用同一 x 公式。
+                val xOf: (Int, DailyUsage) -> Float = { index, point ->
+                    if (range == ChartRange.MONTH) {
+                        ((point.date.dayOfMonth - 1).toFloat() / (daysInMonth - 1).toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        (index + 0.5f) / usage.size.toFloat()
                     }
                 }
+                UsageChart(
+                    points = usage,
+                    xOf = xOf,
+                    primary = colors.primary,
+                    secondary = colors.secondary,
+                    muted = colors.onSurfaceVariant,
+                )
+                ChartAxisLabels(
+                    points = usage,
+                    range = range,
+                    daysInMonth = daysInMonth,
+                    xOf = xOf,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = when (range) {
+                        ChartRange.WEEK -> "7 日均 ${averageKb.flowText()}"
+                        ChartRange.MONTH -> "账期第 ${elapsed.toInt() + 1} 天 · 日均 ${averageKb.flowText()}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text("今天 ${todayUsedKb.flowText()}", style = MaterialTheme.typography.bodySmall)
             }
             Text(
                 text = PlanCalculator.trendText(trend.level),
@@ -362,31 +416,70 @@ private fun TrendCard(graph: AppGraph, summary: FlowSummary?, now: Instant) {
     }
 }
 
+/** 刻度文字与折线共用 xOf，避免日期与点位错位。 */
+@Composable
+private fun ChartAxisLabels(
+    points: List<DailyUsage>,
+    range: ChartRange,
+    daysInMonth: Int,
+    xOf: (Int, DailyUsage) -> Float,
+    color: Color,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(18.dp)) {
+        val width = maxWidth
+        if (range == ChartRange.MONTH) {
+            listOf(1, 5, 10, 15, 20, 25, daysInMonth).distinct().forEach { day ->
+                val fraction = (day - 1).toFloat() / (daysInMonth - 1).toFloat()
+                Text(
+                    text = "$day",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                    color = color,
+                    modifier = Modifier.offset(x = width * fraction - 9.dp),
+                )
+            }
+        } else {
+            points.forEachIndexed { index, point ->
+                Text(
+                    text = "${point.date.monthValue}/${point.date.dayOfMonth}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                    color = color,
+                    modifier = Modifier.offset(x = width * xOf(index, point) - 14.dp),
+                )
+            }
+        }
+    }
+}
+
 /** 折线 + 面积 + 日均虚线，坐标由点位数量与最大值线性归一，不做业务计算。 */
 @Composable
-private fun UsageChart(points: List<DailyUsage>, primary: Color, secondary: Color, muted: Color) {
+private fun UsageChart(
+    points: List<DailyUsage>,
+    xOf: (Int, DailyUsage) -> Float,
+    primary: Color,
+    secondary: Color,
+    muted: Color,
+) {
     Canvas(modifier = Modifier.fillMaxWidth().height(104.dp)) {
         val pad = 8.dp.toPx()
         val height = size.height - pad * 2f
         val maxValue = points.maxOf { it.usedKb }.toFloat().coerceAtLeast(1f)
-        // x 与下方等分标签共用同一公式：第 i 格中心 = (i + 0.5) * W / n，保证刻度对齐
-        fun xOf(index: Int): Float = (index + 0.5f) * size.width / points.size.toFloat()
         fun yOf(kb: Long): Float = pad + height - (kb.toFloat() / maxValue) * height
+        fun xPx(index: Int, point: DailyUsage): Float = xOf(index, point) * size.width
 
         drawLine(muted, Offset(0f, size.height - pad), Offset(size.width, size.height - pad), 1.dp.toPx())
         val avg = points.map { it.usedKb }.average().toFloat()
         val avgY = yOf(avg.toLong())
         drawPath(
             path = Path().apply {
-                moveTo(xOf(0), avgY)
-                lineTo(xOf(points.lastIndex), avgY)
+                moveTo(xPx(0, points.first()), avgY)
+                lineTo(xPx(points.lastIndex, points.last()), avgY)
             },
             color = muted,
             style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
         )
 
         val coords = points.mapIndexed { index, point ->
-            Offset(xOf(index), yOf(point.usedKb))
+            Offset(xPx(index, point), yOf(point.usedKb))
         }
         drawPath(
             path = Path().apply {
@@ -411,11 +504,11 @@ private fun UsageChart(points: List<DailyUsage>, primary: Color, secondary: Colo
 
 /** 告警行：一行文字，不单独占一张卡；文案来自 PlanCalculator，不在此重算预测。 */
 @Composable
-private fun AlertLine(summary: FlowSummary?, forecast: ForecastState?) {
+private fun AlertLine(summary: FlowSummary?, forecast: ForecastState?, now: Instant) {
     if (summary == null) return
     val colors = MaterialTheme.colorScheme
     val exhausted = forecast is ForecastState.Value && forecast.exhaustDate != null
-    val message = PlanCalculator.forecastText(forecast)
+    val message = PlanCalculator.alertText(forecast, PlanCalculator.daysInMonth(now, CN_ZONE), now)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Canvas(modifier = Modifier.height(18.dp).padding(end = 8.dp)) {
             drawLine(

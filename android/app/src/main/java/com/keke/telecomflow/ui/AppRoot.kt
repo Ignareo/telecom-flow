@@ -37,6 +37,8 @@ private enum class RootTab(val label: String) { HOME("首页"), IMPORT("导入")
 @Composable
 fun AppRoot(
     graph: AppGraph,
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
@@ -85,6 +87,8 @@ fun AppRoot(
             when (tab) {
                 RootTab.HOME -> HomeScreen(
                     graph = graph,
+                    darkTheme = darkTheme,
+                    onToggleTheme = onToggleTheme,
                     summary = summary,
                     scheduleState = scheduleState,
                     notificationGranted = notificationGranted,

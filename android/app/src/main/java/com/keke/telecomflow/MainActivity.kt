@@ -10,6 +10,11 @@ import com.keke.telecomflow.ui.SettingsIntents
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.keke.telecomflow.ui.AppRoot
@@ -36,9 +41,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            TelecomFlowTheme {
+            // 主题切换只存在 UI 会话内（rememberSaveable 跨配置变更），不落盘、不动 ScheduleState
+            val systemDark = isSystemInDarkTheme()
+            var darkTheme by rememberSaveable { mutableStateOf(systemDark) }
+            TelecomFlowTheme(darkTheme = darkTheme) {
                 AppRoot(
                     graph = graph,
+                    darkTheme = darkTheme,
+                    onToggleTheme = { darkTheme = !darkTheme },
                     onRequestNotificationPermission = ::requestNotificationPermission,
                     onRequestExactAlarm = ::requestExactAlarm,
                     onRequestBatteryWhitelist = ::requestBatteryWhitelist,
