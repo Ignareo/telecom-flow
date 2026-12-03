@@ -185,6 +185,21 @@ class FormatTest {
 
     // ---- 陈旧度 ----
     @Test
+    fun maskPhone_keepsHeadAndTail() {
+        assertEquals("181 ···· 6236", "18188886236".maskPhone())
+        assertEquals("12345", "12345".maskPhone())          // 不足 7 位原样
+        assertEquals("—", "—".maskPhone())                  // 占位符原样
+    }
+
+    @Test
+    fun specialFlowText_requiresBothValues() {
+        assertEquals("已用 2 GB / 剩余 512 MB", specialFlowText(2_097_152L, 524_288L))
+        assertEquals("—", specialFlowText(null, 524_288L))
+        assertEquals("—", specialFlowText(2_097_152L, null))
+        assertEquals("—", specialFlowText(null, null))
+    }
+
+    @Test
     fun agoText_buckets() {
         val now = Instant.parse("2026-12-02T06:00:00Z")
         assertEquals("尚无数据", (null as Instant?).agoText(now))

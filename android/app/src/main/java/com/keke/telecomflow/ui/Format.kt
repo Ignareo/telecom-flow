@@ -72,6 +72,18 @@ fun Double?.signedPctText(): String =
 /** 短信剩余（条）：接口没有短信节点时为 null → `运营商未提供`，不当 0 展示。 */
 fun Int?.smsText(): String = if (this == null) "运营商未提供" else "$this 条"
 
+/** 号码脱敏（原型口径）：保留前 3 与后 4，中间以 ` ···· ` 代替；不足 7 位原样返回。 */
+fun String.maskPhone(): String {
+    val t = trim()
+    if (t.length < 7) return t
+    return "${t.take(3)} ···· ${t.takeLast(4)}"
+}
+
+/** 专用流量行（原型口径）：两个值都有时给「已用 x / 剩余 y」，其余（含全缺）→ `—`。 */
+fun specialFlowText(usedKb: Long?, remainKb: Long?): String =
+    if (usedKb == null || remainKb == null) DASH
+    else "已用 ${usedKb.flowText()} / 剩余 ${remainKb.flowText()}"
+
 /**
  * 流量包明细单行文案（PLAN §9）：`已用 7.23GB ／ 剩余 77.30GB/84.53GB`。
  *

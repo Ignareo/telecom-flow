@@ -1,6 +1,13 @@
 package com.keke.telecomflow.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -126,15 +133,49 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = onToggleTheme) {
-                    Icon(
-                        painter = painterResource(
-                            if (darkTheme) R.drawable.ic_theme_light else R.drawable.ic_theme_dark
-                        ),
-                        contentDescription = if (darkTheme) "切换到浅色主题" else "切换到深色主题",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            // 顶栏（原型 .appbar）：左账期说明，右主题 + 刷新图标按钮
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${now.atZone(CN_ZONE).monthValue} 月账期 · 通用流量",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onToggleTheme) {
+                        Icon(
+                            painter = painterResource(
+                                if (darkTheme) R.drawable.ic_theme_light else R.drawable.ic_theme_dark
+                            ),
+                            contentDescription = if (darkTheme) "切换到浅色主题" else "切换到深色主题",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
+                                // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
+                                message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                message = "刷新失败：${e.javaClass.simpleName}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_refresh),
+                            contentDescription = "立即刷新",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -202,46 +243,6 @@ fun HomeScreen(
 
         item { AlertLine(summary = summary, forecast = forecast, now = now) }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            try {
-                                // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
-                                // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
-                                message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                message = "刷新失败：${e.javaClass.simpleName}"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_refresh),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(if (busy) "刷新中…" else "立即刷新")
-                }
-
-                Button(onClick = onGoImport) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_import),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text("导入 token")
-                }
-            }
-        }
-
         message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall) } }
 
         item { AccountFold(summary = summary) }
@@ -249,7 +250,7 @@ fun HomeScreen(
         if (summary == null) {
             item {
                 Text(
-                    "还没有数据。点上面的「导入 token」粘贴电脑端 JSON，再回来点「立即刷新」。",
+                    "还没有数据。去底部「导入」页粘贴电脑端 JSON，再回来点右上角刷新。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -280,87 +281,71 @@ private fun Banner(text: String, actionLabel: String?, onAction: (() -> Unit)?) 
     }
 }
 
-/**
- * 首屏读数：剩余通用流量（60 级）在上，今日已用（40 级）与已用占比（30 级）同行。
- * 今日已用的口径写在 caption 里——接口没有 today 字段，不谎称接口直给。
- * 进度条已按用户要求移除；总量与日均可用降为一行安静元信息。
- */
+/** 首屏读数（原型 .hero）：平面区块，无卡片容器。 */
 @Composable
-private fun HeroCard(
-    summary: FlowSummary?,
-    todayUsedKb: Long?,
-    status: PlanStatus?,
-    now: Instant,
-) {
+private fun HeroCard(summary: FlowSummary?, todayUsedKb: Long?, status: PlanStatus?, now: Instant) {
     val colors = MaterialTheme.colorScheme
     val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
     val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
     val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("剩余通用流量", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Text("剩余通用流量", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+        Text(
+            text = if (summary == null) "尚无数据" else summary.commonBalanceKb.flowText(),
+            style = MaterialTheme.typography.displayMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.primary,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (summary == null) "尚无数据" else summary.commonBalanceKb.flowText(),
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.primary,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = PlanCalculator.statusLabel(status),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(PlanCalculator.statusColorArgb(status).toInt()),
-                )
-                Text(
-                    text = " · 更新于 ${summary?.fetchedAt.agoText(now)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "今日已用 ",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
-                Text(
-                    text = todayUsedKb.flowText(),
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.secondary,
-                )
-                Text(
-                    text = status?.usagePct.pctText(),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.primary,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp),
-                    textAlign = TextAlign.End,
-                )
-            }
-            Text(
-                text = "自今日首次刷新起 · 接口仅提供月累计",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
+                text = PlanCalculator.statusLabel(status),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(PlanCalculator.statusColorArgb(status).toInt()),
             )
             Text(
-                text = "本月共 ${summary?.commonTotalKb.flowText()} · ${PlanCalculator.allowanceLine(allowance)}",
+                text = " · 更新于 ${summary?.fetchedAt.agoText(now)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
         }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "今天已用 ",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                text = todayUsedKb.flowText(),
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.secondary,
+            )
+            Text(
+                text = status?.usagePct.pctText(),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.primary,
+                modifier = Modifier.weight(1f).padding(start = 12.dp),
+                textAlign = TextAlign.End,
+            )
+        }
+        Text(
+            text = "自今日首次刷新起 · 接口仅提供月累计",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        Text(
+            text = "本月共 ${summary?.commonTotalKb.flowText()} · ${PlanCalculator.allowanceLine(allowance)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
     }
 }
 
 /**
- * 每日用量折线图：7 日 / 本月可切换；点位来自 `SnapshotRules.dailyUsageKb`，
+ * 每日用量折线图（原型 .trend）：顶部细线分隔的平面区块；点位来自 `SnapshotRules.dailyUsageKb`，
  * 断档日不产出点（图上缺口，不填 0）。纯自绘 Canvas，无新增依赖。
  */
 @Composable
@@ -381,14 +366,10 @@ private fun TrendCard(
     val usage = SnapshotRules.dailyUsageKb(snapshots, range.days)
     val averageKb = SnapshotRules.dailyAverageKb(snapshots, range.days)
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider()
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -541,114 +522,143 @@ private fun UsageChart(
     }
 }
 
-/** 告警行：一行文字，不单独占一张卡；文案来自 PlanCalculator，不在此重算预测。 */
+/** 告警行（原型 .alert）：珊瑚左边条 + 7% 淡底 + 右圆角，一行文字不占卡。 */
 @Composable
 private fun AlertLine(summary: FlowSummary?, forecast: ForecastState?, now: Instant) {
     if (summary == null) return
     val colors = MaterialTheme.colorScheme
     val exhausted = forecast is ForecastState.Value && forecast.exhaustDate != null
     val message = PlanCalculator.alertText(forecast, PlanCalculator.daysInMonth(now, CN_ZONE), now)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Canvas(modifier = Modifier.height(18.dp).padding(end = 8.dp)) {
-            drawLine(
-                if (exhausted) colors.error else colors.onSurfaceVariant,
-                Offset(1.dp.toPx(), 0f),
-                Offset(1.dp.toPx(), size.height),
-                3.dp.toPx(),
-            )
-        }
+    val barColor = if (exhausted) colors.error else colors.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 6.dp, bottomEnd = 6.dp))
+            .background(barColor.copy(alpha = 0.07f))
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = 11.dp)
+                .width(3.dp)
+                .height(16.dp)
+                .background(barColor),
+        )
         Text(message, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-/** 账户细节默认收起：欠费不再与剩余流量抢注意力（用户确认「全收起，欠费不露」）。 */
+/**
+ * 折叠区共用骨架（原型 .fold）：顶部细线 + 标题行 + chevron，正文随 expanded 显隐。
+ */
+@Composable
+private fun FoldSection(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Icon(
+                painter = painterResource(
+                    if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
+                ),
+                contentDescription = if (expanded) "收起" else "展开",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (expanded) {
+            content()
+        }
+    }
+}
+
+/** kv 单元（原型 .kv）：上标签（弱化小字）、下数值（等宽加粗）；RowScope 内自动等分列宽。 */
+@Composable
+private fun RowScope.Kv(label: String, value: String, warn: Boolean = false, txt: Boolean = false) {
+    Column(modifier = Modifier.weight(1f)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = value,
+            style = if (txt) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+            fontWeight = if (txt) FontWeight.Normal else FontWeight.SemiBold,
+            color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+    }
+}
+
+/** 两列网格行（原型 .fold-body grid 2 列）。 */
+@Composable
+private fun KvRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        content = content,
+    )
+}
+
+/**
+ * 账户细节（原型折区一）：两列 kv 网格；欠费警示色，短信/专用/号码走 txt 样式，
+ * 号码全宽脱敏。默认收起——欠费不与首屏读数抢注意力。
+ */
 @Composable
 private fun AccountFold(summary: FlowSummary?) {
     var expanded by remember { mutableStateOf(false) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    FoldSection(title = "语音、欠费、余额与套餐详情", expanded = expanded, onToggle = { expanded = !expanded }) {
+        if (summary != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("语音、欠费、余额与套餐详情", style = MaterialTheme.typography.bodyMedium)
-                Icon(
-                    painter = painterResource(
-                        if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
-                    ),
-                    contentDescription = if (expanded) "收起" else "展开",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (expanded && summary != null) {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("剩余语音 ${summary.voiceGeneralBalanceMin.minuteText()}", style = MaterialTheme.typography.bodySmall)
-                    Text("已用语音 ${summary.voiceGeneralUsedMin.minuteText()}", style = MaterialTheme.typography.bodySmall)
-                    Text("当前欠费 ${summary.arrearYuan.yuanText()}", style = MaterialTheme.typography.bodySmall)
-                    Text("账户余额 ${summary.balanceYuan.yuanText()}", style = MaterialTheme.typography.bodySmall)
-                    Text("短信剩余 ${summary.smsLeft.smsText()}", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "套餐总量 已用 ${summary.totalAmountUsedKb.flowText()} / 总量 ${summary.totalAmountTotalKb.flowText()}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        "专用流量 已用 ${summary.specialUsedKb.flowText()} / 剩余 ${summary.specialBalanceKb.flowText()}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    summary.voiceDedicatedBalanceMin?.let {
-                        Text("专用语音剩余 ${it.minuteText()}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("号码 ${summary.phone}", style = MaterialTheme.typography.bodySmall)
+                KvRow {
+                    Kv("剩余语音", summary.voiceGeneralBalanceMin.minuteText())
+                    Kv("已用语音", summary.voiceGeneralUsedMin.minuteText())
+                }
+                KvRow {
+                    Kv("当前欠费", summary.arrearYuan.yuanText(), warn = true)
+                    Kv("账户余额", summary.balanceYuan.yuanText())
+                }
+                KvRow {
+                    Kv("套餐总量", summary.totalAmountTotalKb.flowText())
+                    Kv("短信剩余", summary.smsLeft.smsText(), txt = true)
+                }
+                KvRow {
+                    Kv("专用流量", specialFlowText(summary.specialUsedKb, summary.specialBalanceKb), txt = true)
+                    summary.voiceDedicatedBalanceMin?.let { Kv("专用语音", it.minuteText()) }
+                }
+                KvRow {
+                    Kv("号码", summary.phone.maskPhone(), txt = true)
                 }
             }
         }
     }
 }
 
-/** 流量包明细默认收起，保持首屏安静。 */
+/** 流量包明细（原型折区二）：每条包一行全宽，txt 样式原样文案。 */
 @Composable
 private fun FlowPackageFold(summary: FlowSummary) {
     var expanded by remember { mutableStateOf(false) }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("流量包明细", style = MaterialTheme.typography.bodyMedium)
-                Icon(
-                    painter = painterResource(
-                        if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
-                    ),
-                    contentDescription = if (expanded) "收起" else "展开",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (expanded) {
-                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    summary.items.forEach { detail ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(detail.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text(detail.detailLine(), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+    FoldSection(title = "流量包明细", expanded = expanded, onToggle = { expanded = !expanded }) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            summary.items.forEach { detail ->
+                KvRow {
+                    Kv(detail.title.ifEmpty { "—" }, detail.detailLine(), txt = true)
                 }
             }
         }
