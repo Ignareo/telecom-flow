@@ -66,6 +66,42 @@ object SnapshotRules {
         return ratio > Consts.PLAN_CHANGE_RATIO
     }
 
+    /**
+     * 今日已用（KB）：`当前月累计 - 当天首条快照的月累计`。
+     *
+     * 电信接口只给 `commonUsedKb`（月累计），没有 today 字段；当天快照是 first-of-day 不可变，
+     * 因此它与当前值的差就是「自当天首次采样以来」的增量，界面必须标注该口径。
+     * 无当天快照 / 当前值缺失 / 差值为负（跨套餐重置）→ null，界面显示「—」，禁止 0 兜底。
+     */
+    fun todayUsedKb(
+        snapshots: List<DailySnapshot>,
+        currentUsedKb: Long?,
+        today: LocalDate,
+    ): Long? {
+        if (currentUsedKb == null) return null
+        val baseline = snapshots.firstOrNull { it.date == today }?.commonUsedKb ?: return null
+        val delta = currentUsedKb - baseline
+        return if (delta >= 0L) delta else null
+    }
+
+    /**
+     * 近 N 日每日用量（KB，相邻快照差）：供过去几日折线图使用，不做归一化。
+     * 只保留日期连续且差值为正的日差；缺任一条件该点不产出（图上缺口，不填 0）。
+     */
+    fun dailyUsageKb(snapshots: List<DailySnapshot>, days: Int): List<DailyUsage> {
+        if (snapshots.size < 2 || days <= 1) return emptyList()
+        val window = snapshots.takeLast(days + 1)
+        val result = mutableListOf<DailyUsage>()
+        for (index in 1 until window.size) {
+            val previous = window[index - 1]
+            val current = window[index]
+            if (ChronoUnit.DAYS.between(previous.date, current.date) != 1L) continue
+            val delta = current.commonUsedKb - previous.commonUsedKb
+            if (delta > 0L) result += DailyUsage(current.date, delta)
+        }
+        return result
+    }
+
     /** 趋势判定：需要 4 条快照 = 3 个连续有效日差，且 3 天都 > 1.5 × 判定时刻的日均可用。 */
     fun trendWarning(snapshots: List<DailySnapshot>, dailyAllowanceKb: Double?): TrendView {
         if (snapshots.size < Consts.TREND_REQUIRED_SNAPSHOTS) {
@@ -99,6 +135,9 @@ object SnapshotRules {
 enum class TrendLevel { HIGH, NORMAL, UNKNOWN, INSUFFICIENT }
 
 data class TrendDay(val date: LocalDate, val usedKbPerDay: Double)
+
+/** 折线图的一个日用量点：date 是采样日，usedKb 是与前一日快照的差（不是归一化速率）。 */
+data class DailyUsage(val date: LocalDate, val usedKb: Long)
 
 data class TrendView(val level: TrendLevel, val days: List<TrendDay>)
 

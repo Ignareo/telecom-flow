@@ -128,7 +128,9 @@ clearClipboardIfEquals(context, text)           → 仅当剪贴板内容与刚�
 | `alarm/*Receiver.kt` + `ReceiverJobs.kt` | `goAsync()` + `AppGraph.scope` + `finally { finish() }`；两段预算：request `RECEIVER_BUDGET_MS = 7000` + 重排 `RESCHEDULE_BUDGET_MS = 2000`，超预算降级为无预算兜底 | 接收器内不做网络、不 `runBlocking` |
 | `plan/PlanCalculator.kt` | 等级判定 `PlanStatus.evaluate`、日均、预测、状态文案与色值 | 偏差判定只此一处 |
 | `ui/Format.kt` | 显示口径 v1.5 唯一实现（`flowText` / `minuteText` / `yuanText` / `pctText` / `signedPctText` / `agoText`） | 数值与单位无空格；null → `—`；百分比只此一处 |
-| `ui/HomeScreen.kt` | 首页树、四类横幅、环形进度、`PlanCard` | 不重算偏差；时间只用注入时钟 |
+| `ui/Theme.kt` | 深浅双主题（`AppColors` 语义色：玉 / 琥珀 / 珊瑚） | 跟随系统，不持久化开关 |
+| `data/SnapshotStore.kt#SnapshotRules` | 快照规则 + `todayUsedKb` / `dailyUsageKb` / 趋势判定（纯函数） | 接口无 today 字段，今日读数只此一处派生 |
+| `ui/HomeScreen.kt` | 首页树、四类横幅、首屏读数、流量轨道、自绘折线图、折叠区 | 不重算偏差 / 今日用量；时间只用注入时钟 |
 | `ui/AppRoot.kt` | 三页导航、外部授权状态 `ON_RESUME` 重读 | 写操作全交 `AppGraph` |
 | `ui/SettingsScreen.kt` | 设置页渲染与回调 | 不自己落盘 |
 | `ui/ImportScreen.kt` | 粘贴框 + 即时校验 + 条件清剪贴板 | 失败不覆盖旧凭据 |

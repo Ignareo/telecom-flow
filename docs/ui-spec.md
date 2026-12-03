@@ -39,35 +39,38 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 
 - 禁止在 UI / 通知 / 小组件里出现 `"%.1f MB"` / `"%.2f GB"` 之类的格式化（已清除）。
 - 百分比同一口径：`PlanCalculator` 只返回 `Double` 与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类字面量；
-  用量占比用 `pctText()`、偏差用 `signedPctText()`，唯一消费点是 `PlanCard` 的「已用 x% · 偏差 +y%」
-  （环形进度是 `Float` 比例，不渲染百分比文本）。
+  用量占比用 `pctText()`、偏差用 `signedPctText()`，唯一消费点是首页「今日已用」行右端的占比
+  （不画进度条，不渲染 `Float` 比例文本）。
 - 禁止 `Double` 参与金额比较或计算（金额是字符串，需要比较时转 `BigDecimal` / 分）。
 - 通知与小组件必须调同一组函数，理由见 §6、§7。
 
 ## 2. 首页结构（`ui/HomeScreen.kt`）
 
-自上而下：
+信息三层：读数 → 轨道 / 趋势 → 折叠区。自上而下：
 
 1. **横幅区**（条件出现，可多条）
-2. **主卡片**（剩余通用流量 + 环形进度 + 状态标签 + 原值行）：剩余通用流量（超大字号）+ 环形进度
-   + 状态标签 + 「距月底 x天 · 日均可用 y」+ 以下原值行，自上而下：已用 / 更新时间、剩余通用语音（通用 / 已用）、
-   当前欠费（`arrearYuan`）、账户余额原值（`balanceYuan`）、短信剩余（`短信剩余 运营商未提供`）、
-   套餐总量（`totalAmount` 已用 / 派生总量）、专用流量（`specialAmount` 已用 / 剩余）、
-   专用语音剩余（`voiceDedicatedBalanceMin`，有值才渲染）、号码
-3. **操作行**：「立即刷新」+「导入 token」
-4. **反馈文案**（点刷新后的真实结果，见 §3）
-5. **计算层卡片 `PlanCard`**：状态标签 + 「已用 x% · 偏差 +y%」+ 预测文案 + 趋势文案
-6. **流量包明细列表**：每条 `title` + `detailLine()`，即 `leftTitle` / `leftTitleHh`、
-   `rightTitle` / `rightTitleHh`、`rightTitleEnd` 三组原样文案拼接；`title` 为空显示 `—`，
-   `rightTitleEnd` 缺失时不追加、不留尾随空格，不出现字面量 `null`
+2. **首屏读数**：`剩余通用流量`（60 级，取 `commonBalanceKb`）+ 状态标签 + 更新时间；紧跟 `今日已用`（40 级，琥珀色）
+   与同行右端的已用占比 `pctText()`（30 级）；底部一行元信息：套餐总量 + `allowanceLine()`。
+   **接口没有 today 字段**：今日读数由 `SnapshotRules.todayUsedKb()` 派生 = 当月累计 − 当天首条快照的月累计，
+   界面标注「自今日首次刷新起 · 接口仅提供月累计」；无当天快照 / 缺口 / 负差 → `—`，不写 0。
+3. **不画进度条**（用户明确要求）：首屏无横向轨道 / 环形进度。`timeProgress` / `exhaustProgress`
+   保留为计算层 API，当前无 UI 消费点。
+4. **每日用量折线图**：近 7 日 / 本月可切换；点位来自 `SnapshotRules.dailyUsageKb(snapshots, days)`，
+   断档日不产出点（图上留缺口，不填 0）。纯 Canvas 自绘，无新增依赖。快照不足显示引导文案 +
+   `PlanCalculator.trendText()`。
+5. **告警行**：一行 `PlanCalculator.forecastText()` + 色条，不单独占卡。
+6. **操作行**：「立即刷新」+「导入 token」；反馈文案见 §3。
+7. **折叠区**（默认全收起，欠费不露）：「语音、欠费、余额与套餐详情」+「流量包明细」。
+   展开后：通用语音（剩余 / 已用）、当前欠费、账户余额、短信剩余、套餐总量、专用流量、专用语音、号码；
+   明细每条 `title` + `detailLine()`（`title` 为空 → `—`，`rightTitleEnd` 缺失不追加，无字面量 `null`）。
 
 关键实现细节：
 
 - 时间读取一律 `graph.clock.now()`；前台每 30 秒 tick 一次（`NOW_TICK_MILLIS = 30_000`），
   「xx 分钟前」与过期横幅不需重建即可更新。
 - 状态色来自 `PlanCalculator.statusColorArgb`，**颜色只是辅助，必须同时有文字标签**。
-- 环形进度 = `commonUsedKb / commonTotalKb`（coerce 到 0–1）；`total` 为 `null` 或 `0` 时不画环，显示「进度 —」。
-- 「距月底 x 天」= `remainDays.toInt()`（向下取整，`remainDays` 见 §4）。
+- 深浅双主题跟随系统 `isSystemInDarkTheme()`，语义色在 `ui/Theme.kt#AppColors`：玉色=剩余 / 安全、
+  琥珀=今日用量、珊瑚=告警 / 预计用尽；不持久化主题开关（不动 `ScheduleState`）。
 - `summary == null` 时显示「尚无数据」+ 引导文案（先去导入）。
 
 ### 2.1 四类横幅（条件严格互斥/独立）

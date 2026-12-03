@@ -296,4 +296,51 @@ class SnapshotStoreTest {
         val dataStore = PreferenceDataStoreFactory.create(scope = active, produceFile = { file })
         return SnapshotStore(dataStore = dataStore)
     }
+
+    // ---- 今日读数与折线图派生（首页新口径） ----
+
+    @Test
+    fun todayUsedKb_noSnapshotToday_returnsNull() {
+        val yesterday = snap(date = day.minusDays(1), used = 7_000_000L)
+        assertEquals(null, SnapshotRules.todayUsedKb(listOf(yesterday), 7_500_000L, day))
+    }
+
+    @Test
+    fun todayUsedKb_diffFromTodayBaseline() {
+        val today = snap(date = day, used = 7_000_000L)
+        assertEquals(500_000L, SnapshotRules.todayUsedKb(listOf(today), 7_500_000L, day))
+    }
+
+    @Test
+    fun todayUsedKb_currentMissing_returnsNull() {
+        val today = snap(date = day, used = 7_000_000L)
+        assertEquals(null, SnapshotRules.todayUsedKb(listOf(today), null, day))
+    }
+
+    @Test
+    fun todayUsedKb_negativeDelta_returnsNull() {
+        // 套餐重置 / 补卡：累计回退，不显示负数，也不当 0
+        val today = snap(date = day, used = 9_000_000L)
+        assertEquals(null, SnapshotRules.todayUsedKb(listOf(today), 8_000_000L, day))
+    }
+
+    @Test
+    fun dailyUsageKb_continuousDays_onlyPositiveDeltas() {
+        val d1 = snap(date = day.minusDays(2), used = 100L)
+        val d2 = snap(date = day.minusDays(1), used = 250L)
+        val d3 = snap(date = day, used = 400L)
+        val usage = SnapshotRules.dailyUsageKb(listOf(d1, d2, d3), days = 3)
+        assertEquals(2, usage.size)
+        assertEquals(150L, usage[0].usedKb)
+        assertEquals(day.minusDays(1), usage[0].date)
+        assertEquals(150L, usage[1].usedKb)
+    }
+
+    @Test
+    fun dailyUsageKb_gapInDates_skipsBrokenPair() {
+        val d1 = snap(date = day.minusDays(3), used = 100L)
+        val d2 = snap(date = day, used = 400L)              // 断 2 天
+        val usage = SnapshotRules.dailyUsageKb(listOf(d1, d2), days = 7)
+        assertTrue(usage.isEmpty())
+    }
 }

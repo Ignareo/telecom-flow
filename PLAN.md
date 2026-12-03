@@ -645,14 +645,19 @@ data class DailySnapshot(
 ## 9. UI
 **显示口径（v1.5）**：数值与单位之间不留空格；流量 ≥1GB 用两位小数去尾零（`77.31GB` / `7.23GB` / `0GB`），<1GB 用整数 MB（`512MB`）；语音整数分钟（`6002分钟`）；金额去尾零（`5175.1元`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
 
-**百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出整数百分比（如 `72%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是 `PlanCard` 的「已用 x% · 偏差 +y%」；环形进度是 `Float` 比例，不渲染百分比文本。`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
+**百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出整数百分比（如 `72%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是首页「今日已用」行右端的占比；`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
 
-**首页**
+**首页**（信息三层：读数 → 轨道 / 趋势 → 折叠区）
 
-- 主卡片：剩余通用流量（超大字号，取 `commonBalanceKb`，为 `null` 显示「—」）+ 环形进度（派生 `commonTotalKb`；`null` 或 `0` 时不画环显示「—」）+ 「距月底 x天 · 日均可用 y」（x 为整数天，y 按本节 v1.5 流量格式渲染，如 `512MB` / `1.5GB`，数值与单位不留空格）；状态色：充裕 / 偏快 / 已超量（配文字标签，不单靠颜色）
-- 次级卡片（实际渲染顺序）：**当前欠费**（`arrearYuan`，官方显示 `5175.1元`）、**剩余通用语音**（`voiceGeneralBalanceMin`，官方显示 `6002分钟`）、**账户余额原值**（`balanceYuan`）、**短信剩余**（接口无短信节点 → 固定显示「运营商未提供」）、**套餐总量**（`totalAmount`：已用 / 派生总量）、**专用流量**（`specialAmount`：已用 / 剩余）、**专用语音剩余**（`voiceDedicatedBalanceMin`，有值才单列）。数值未知一律 `—`，全部走 `ui/Format.kt`。
-- 流量包明细列表：逐条展示 `leftTitle` / `leftTitleHh`、`rightTitle` / `rightTitleHh`、`rightTitleEnd` 三组原样文案（唯一实现 `Format.detailLine()`）：`title` 为空显示 `—`，`rightTitleEnd` 缺失时不追加、不留尾随空格，不出现字面量 `null`，不做二次换算。
-- 底部：上次更新时间（「xx 分钟前」，取 `fetchedAt`）+ 手动刷新按钮；顶部横幅（条件出现）：通知关闭 / 通知权限被拒 / token 失效需重导入 / 数据过期
+- 首屏读数：`剩余通用流量`（60 级字号，取 `commonBalanceKb`，`null` → `—`）+ 状态标签（`PlanCalculator.statusLabel` + `statusColorArgb`，颜色只是辅助）+ 更新时间（`agoText`）；紧跟 `今日已用`（40 级，琥珀色）与同行右端的已用占比 `pctText()`（30 级）。底部一行元信息：套餐总量 + `PlanCalculator.allowanceLine()`。**接口没有 today 字段**，今日读数口径为 `SnapshotRules.todayUsedKb()` = 当月累计 `commonUsedKb` − 当天首条快照 `commonUsedKb`，界面必须标注「自今日首次刷新起 · 接口仅提供月累计」；无当天快照 / 当前值缺失 / 差值为负 → `—`，禁止 0 兜底。
+- **不画进度条**（用户 v1.7 明确要求）：首屏没有横向轨道 / 环形进度，`timeProgress` / `exhaustProgress` 作为计算层 API 保留但当前无 UI 消费点。
+- 每日用量折线图：近 7 日 / 本月（31 条快照缓冲即整个账期）可切换；点位来自 `SnapshotRules.dailyUsageKb(snapshots, days)`（相邻快照差，日期不连续或差值 ≤ 0 的点不产出，图上留缺口、不填 0）。纯 Canvas 自绘，不新增依赖。快照不足显示引导文案 + `PlanCalculator.trendText(trend.level)`。
+- 告警行：一行文案取 `PlanCalculator.forecastText(forecast)`，带色条；有预计用尽日时色条为珊瑚色，否则中性。不单独占一张卡。
+- 折叠区（默认全收起，欠费不露）：「语音、欠费、余额与套餐详情」与「流量包明细」两组。展开后展示 **当前欠费**（`arrearYuan`）、**剩余 / 已用通用语音**（`voiceGeneral*`）、**账户余额**（`balanceYuan`）、**短信剩余**（无节点 → 「运营商未提供」）、**套餐总量**、**专用流量**、**专用语音剩余**、**号码**。数值未知一律 `—`，全部走 `ui/Format.kt`。
+- 流量包明细文案：逐条展示 `leftTitle` / `leftTitleHh`、`rightTitle` / `rightTitleHh`、`rightTitleEnd` 三组原样文案（唯一实现 `Format.detailLine()`）：`title` 为空显示 `—`，`rightTitleEnd` 缺失时不追加、不留尾随空格，不出现字面量 `null`，不做二次换算。
+- 底部：手动刷新 + 导入按钮；顶部横幅（条件出现）：通知关闭 / 通知权限被拒 / token 失效需重导入 / 数据过期。
+
+**主题**：深浅双主题，跟随系统 `isSystemInDarkTheme()`，不引入持久化开关（不动 `ScheduleState` 契约）。语义色两套对应：玉色 = 剩余 / 安全、琥珀 = 今日用量、珊瑚 = 告警 / 预计用尽；具体 hex 在 `ui/Theme.kt#AppColors`，状态色仍由 `PlanCalculator.statusColorArgb` 给出。
 
 **实现口径（M4 已落地，勿重新发明）**：数据过期横幅 = `summary.fetchedAt` 非空且 `now > fetchedAt + 2×baseInterval`；「距月底 x 天」= `floor(remainDays)`（`remainDays` 见 §11.1）。
 
@@ -693,6 +698,8 @@ remainDays  = D - elapsedDays
 日均可用     = commonBalanceKb / remainDays                // 仅当 remainDays >= 0.5
 ```
 输入齐全性（与 §8 一致）：`commonBalanceKb` / `commonUsedKb` 任一为 `null` 时**不算日均、不算预测**，UI 显示「—」，不把 null 当 0。
+
+**今日已用（接口无字段，快照派生）**：`SnapshotRules.todayUsedKb(snapshots, currentUsedKb, today)` = `currentUsedKb - snapshots[date == today].commonUsedKb`；当日快照是 first-of-day 不可变，故口径是「自当日首次采样以来」。无当日快照 / 当前值缺失 / 差值为负（套餐重置）→ `null` → UI `—`。日用量折线点由 `SnapshotRules.dailyUsageKb(snapshots, days)` 给出（相邻快照差，正值且日期连续才产出）。两者都是纯函数，UI 不自行相减。轨道的今天 / 预计用尽位置由 `PlanCalculator.timeProgress` / `exhaustProgress` 给出。
 
 `totalAmount*`（§8 的 `totalAmountUsedKb` / `totalAmountBalanceKb` / `totalAmountOverKb`）只用于总量展示与 `DailySnapshot.totalAmountUsedKb`，**不参与**日均与预测——后两者只用 `common*`。`elapsedDays` 必须是分数：整数口径下月末最后一天 00:00 起时间进度恒 100%、偏差永远 ≤ 0，剩 10 MB 也判「充裕」；月初 1 日又会因 `/1` 剧烈失真。
 
@@ -960,3 +967,4 @@ android {
 | v1.4 | ① 语音主口径改为「通用语音」（`voiceBars` 中含「通用」的条目），欠费改取 `arrear` 优先；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§5.3、§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据；**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。 |
 | v1.5 | ① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）。② 追认 `DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。 |
 | v1.6 | ① `userAgent` 限可见 ASCII `0x20–0x7E`，非法即回落默认值；请求构造侧同样兜底且异常不穿透 `query()`（§5.5）。② 导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）；`ScheduleState` 新增 `notificationPermissionAsked`；进程内恢复标志在有效导入后失效（§7.8、§8）。③ 通知权限申请唯一条件与 id `1001`/`1002` 撤销规则（§7.6）。④ 重排唯一收口点改为 `RefreshCoordinator.runOnce()` 的 `finally`；接收器两段预算 7000 / 2000 ms（§7.2）。⑤ 快照 `Unchanged` 不改键值、不承诺零磁盘写（§8）。⑥ 首页次级卡片实际渲染项写实；百分比口径扩展 `pctText()` / `signedPctText()`（§9、§11.2）。⑦ 预测新增 `ForecastState.Exhausted` 并固定判定顺序（§11.3）。⑧ `clockRewound` 与 `toItem()` 单侧文案两条口径写为冻结项（§7.2、§8）。 |
+| v1.7 | 首页信息层级重排为「读数 → 趋势 → 折叠区」：新增今日读数（接口无 today 字段，由 `SnapshotRules.todayUsedKb()` 从当天首条快照派生，缺口 / 负差 → `—`，界面标注口径）、自绘每日用量折线图（近 7 日 / 本月可切换，点位来自 `SnapshotRules.dailyUsageKb()`，断档留缺口不填 0）；欠费与账户细节默认收起。深浅双主题跟随系统，语义色集中在 `ui/Theme.kt#AppColors`，不动 `ScheduleState`（§9、§11.1）。v1.7 微调：用户确认删除进度条，占比改为「今日已用」行右端的 30 级字号；剩余 60 级、今日 40 级。`timeProgress` / `exhaustProgress` 保留为计算层 API，当前无 UI 消费点。 |

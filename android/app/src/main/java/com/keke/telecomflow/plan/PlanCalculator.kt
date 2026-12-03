@@ -83,6 +83,18 @@ object PlanCalculator {
 
     fun remainDays(elapsedDays: Double, daysInMonth: Int): Double = daysInMonth.toDouble() - elapsedDays
 
+    /** 时间进度（0–1）：流量轨道的「今天」竖线位置，UI 只消费，不自行相除。 */
+    fun timeProgress(elapsedDays: Double, daysInMonth: Int): Float =
+        (elapsedDays / daysInMonth.toDouble()).coerceIn(0.0, 1.0).toFloat()
+
+    /** 预计用尽日在当月轨道上的位置（0–1）；跨月或无法定位时 null，界面不画线。 */
+    fun exhaustProgress(exhaustDate: LocalDate?, daysInMonth: Int): Float? {
+        if (exhaustDate == null) return null
+        val day = exhaustDate.dayOfMonth
+        if (day < 1 || day > daysInMonth) return null
+        return ((day - 1).toFloat() / daysInMonth.toFloat()).coerceIn(0f, 1f)
+    }
+
     /** 日均可用：只在 `remainDays >= 0.5` 且 `common*` 齐全时有值。 */
     fun dailyAllowanceKb(summary: FlowSummary, elapsedDays: Double, daysInMonth: Int): Double? {
         val balance = summary.commonBalanceKb ?: return null

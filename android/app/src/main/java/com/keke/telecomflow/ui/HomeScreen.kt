@@ -1,18 +1,17 @@
 package com.keke.telecomflow.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,17 +25,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.keke.telecomflow.AppGraph
 import com.keke.telecomflow.core.CN_ZONE
+import com.keke.telecomflow.data.DailyUsage
 import com.keke.telecomflow.data.SnapshotRules
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.data.model.ScheduleState
+import com.keke.telecomflow.plan.ForecastState
 import com.keke.telecomflow.plan.PlanCalculator
 import com.keke.telecomflow.plan.PlanStatus
 import com.keke.telecomflow.worker.Reason
@@ -50,13 +54,19 @@ import java.time.Instant
 /** 「xx 分钟前」与过期横幅的自更新周期：前台每 30 秒重读一次注入时钟。 */
 private const val NOW_TICK_MILLIS: Long = 30_000L
 
+/** 折线图范围：近 7 日 / 本月（31 条快照缓冲即整个账期）。 */
+private enum class ChartRange(val label: String, val days: Int) {
+    WEEK("近 7 日", 7),
+    MONTH("本月", 31),
+}
+
 /**
- * 首页（M3 起全量）：读 `AppGraph.flowSummary` + `AppGraph.scheduleStore.state`，手动刷新只入队。
+ * 首页（信息三层：读数 → 轨道 / 趋势 → 折叠区）。
  *
- * 顶部横幅（PLAN §7.6 / §9，条件出现）：token 失效、通知关闭、通知权限被拒、数据过期；
- * 主卡片：剩余通用流量 + 环形进度 + 「距月底 x天 · 日均可用 y」+ 状态标签（文字与颜色双通道）；
- * 计算口径全部来自 `PlanCalculator` / `PlanStatus`，本文件不重算偏差（P4）。
- * 时间读取一律走 `graph.clock.now()`，并每 30 秒 tick，回前台不依赖重建即可看到最新「xx 分钟前」。
+ * 顶部「今日已用」来自 [SnapshotRules.todayUsedKb]：接口只给月累计，没有 today 字段，
+ * 因此口径是「当月累计 - 当天首条快照」，界面明确标注「自今日首次刷新起」，缺快照显示「—」，
+ * 不用 0 兜底（PLAN §9 三态）。所有计算走 `PlanCalculator` / `SnapshotRules` 纯函数，
+ * 所有格式化走 `ui/Format.kt`，本文件不重算偏差、不拼装数值单位。
  */
 @Composable
 fun HomeScreen(
@@ -80,6 +90,8 @@ fun HomeScreen(
         }
     }
 
+    val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())
+
     val fetchedAt = summary?.fetchedAt
     val staleAge = fetchedAt?.agoText(now)
     val dataStale = fetchedAt != null &&
@@ -92,6 +104,11 @@ fun HomeScreen(
     val showPermissionDenied =
         scheduleState != null && scheduleState.notificationsEnabled && !notificationGranted
     val showAnyBanner = needsReimport || showNotificationOff || showPermissionDenied || dataStale
+
+    val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
+    val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
+    val status = summary?.let { PlanStatus.evaluate(it, elapsed, daysInMonth) }
+    val forecast = summary?.let { PlanCalculator.forecastState(it, elapsed, daysInMonth, now, CN_ZONE) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
@@ -132,7 +149,22 @@ fun HomeScreen(
             }
         }
 
-        item { MainCard(summary = summary, now = now) }
+        item {
+            HeroCard(
+                summary = summary,
+                todayUsedKb = SnapshotRules.todayUsedKb(
+                    snapshots = snapshots,
+                    currentUsedKb = summary?.commonUsedKb,
+                    today = now.atZone(CN_ZONE).toLocalDate(),
+                ),
+                status = status,
+                now = now,
+            )
+        }
+
+        item { TrendCard(graph = graph, summary = summary, now = now) }
+
+        item { AlertLine(summary = summary, forecast = forecast) }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -162,9 +194,7 @@ fun HomeScreen(
 
         message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall) } }
 
-        summary?.let { current ->
-            item { PlanCard(graph = graph, summary = current, now = now) }
-        }
+        item { AccountFold(summary = summary) }
 
         if (summary == null) {
             item {
@@ -174,38 +204,15 @@ fun HomeScreen(
                 )
             }
         } else {
-            item { Text("流量包明细", style = MaterialTheme.typography.titleSmall) }
-            // 稳定 key：带上 index 兜底，运营商若给两条完全同名字段也不会抛 duplicate key
-            itemsIndexed(
-                summary.items,
-                key = { index, detail ->
-                    "${detail.title}|${detail.leftTitle}|${detail.usedKb}|${detail.balanceKb}|$index"
-                },
-            ) { _, detail ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(detail.title, style = MaterialTheme.typography.titleSmall)
-                        Text(detail.detailLine(), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            item { FlowPackageFold(summary = summary) }
         }
     }
 }
 
-/**
- * 顶部横幅（PLAN §7.6 / §9）：信息 + 可选「一键跳系统设置」按钮；不静默申请、不反复弹窗。
- * 数据过期横幅只报信息，无按钮。
- */
+/** 顶部横幅（PLAN §7.6 / §9）：信息 + 可选「一键跳系统设置」按钮；不静默申请、不反复弹窗。 */
 @Composable
 private fun Banner(text: String, actionLabel: String?, onAction: (() -> Unit)?) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -219,180 +226,275 @@ private fun Banner(text: String, actionLabel: String?, onAction: (() -> Unit)?) 
 }
 
 /**
- * 主卡片（PLAN §9 / §11.2）：剩余通用流量大字 + 环形进度 + 「距月底 x天 · 日均可用 y」+ 状态标签，
- * 以及余额原值 / 短信剩余 / 套餐总量 / 专用流量 / 欠费 / 专用语音 / 号码等原值行（F12）。
- *
- * 派生量（进度环 / 日均可用）在 `commonTotalKb` 为 `null` 或 `0` 时不画环、显示「—」（N5 / N10）；
- * 原值（剩余流量）按接口原样展示，`null` 显示「—」。颜色只是辅助，状态文字标签必须同时存在。
- * 所有格式化都走 `ui/Format.kt`，本组件不做数值格式化（PLAN §9）。
+ * 首屏读数：剩余通用流量（60 级）在上，今日已用（40 级）与已用占比（30 级）同行。
+ * 今日已用的口径写在 caption 里——接口没有 today 字段，不谎称接口直给。
+ * 进度条已按用户要求移除；总量与日均可用降为一行安静元信息。
  */
 @Composable
-private fun MainCard(summary: FlowSummary?, now: Instant) {
+private fun HeroCard(
+    summary: FlowSummary?,
+    todayUsedKb: Long?,
+    status: PlanStatus?,
+    now: Instant,
+) {
+    val colors = MaterialTheme.colorScheme
     val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
     val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
-    val remainDays = PlanCalculator.remainDays(elapsed, daysInMonth)
-    val status = summary?.let { PlanStatus.evaluate(it, elapsed, daysInMonth) }
-    val statusColor = Color(PlanCalculator.statusColorArgb(status).toInt())
-
-    // 环形进度 = commonUsedKb / commonTotalKb（PLAN §9）；总量缺失或为 0 时派生量一律「—」（N5 / N10）。
-    // 已超量时 PlanStatus.usagePct 按契约置 null，但环仍应画满，所以这里按原值直接派生。
-    val progress = summary?.let { planSummary ->
-        val total = planSummary.commonTotalKb
-        val used = planSummary.commonUsedKb
-        if (total != null && total > 0L && used != null) {
-            (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
-        } else {
-            null
-        }
-    }
-    val allowance = summary?.let { planSummary ->
-        val total = planSummary.commonTotalKb
-        if (total != null && total > 0L) {
-            PlanCalculator.dailyAllowanceKb(planSummary, elapsed, daysInMonth)
-        } else {
-            null
-        }
-    }
-
+    val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("剩余通用流量", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = if (summary == null) "尚无数据" else summary.commonBalanceKb.gbText(),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = PlanCalculator.statusLabel(status),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = statusColor,
-                    )
-                }
-                if (progress != null) {
-                    ProgressRing(progress = progress, color = statusColor)
-                } else {
-                    Text("进度 —", style = MaterialTheme.typography.bodySmall)
-                }
+            Text("剩余通用流量", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            Text(
+                text = if (summary == null) "尚无数据" else summary.commonBalanceKb.flowText(),
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = PlanCalculator.statusLabel(status),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(PlanCalculator.statusColorArgb(status).toInt()),
+                )
+                Text(
+                    text = " · 更新于 ${summary?.fetchedAt.agoText(now)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "今日已用 ",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Text(
+                    text = todayUsedKb.flowText(),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.secondary,
+                )
+                Text(
+                    text = status?.usagePct.pctText(),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.primary,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                    textAlign = TextAlign.End,
+                )
             }
             Text(
-                text = "距月底 ${remainDays.toInt()}天 · ${PlanCalculator.allowanceLine(allowance)}",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "自今日首次刷新起 · 接口仅提供月累计",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
             )
             Text(
-                text = "已用 ${summary?.commonUsedKb.gbText()} / 更新时间 ${summary?.fetchedAt.agoText(now)}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "剩余通用语音 ${summary?.voiceGeneralBalanceMin.minuteText()} ／ 已用 ${summary?.voiceGeneralUsedMin.minuteText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "当前欠费 ${summary?.arrearYuan.yuanText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "账户余额 ${summary?.balanceYuan.yuanText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "短信剩余 ${summary?.smsLeft.smsText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "套餐总量 已用 ${summary?.totalAmountUsedKb.gbText()} / " +
-                    "总量 ${summary?.totalAmountTotalKb.gbText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "专用流量 已用 ${summary?.specialUsedKb.gbText()} / " +
-                    "剩余 ${summary?.specialBalanceKb.gbText()}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            summary?.voiceDedicatedBalanceMin?.let {
-                Text("专用语音剩余 ${it.minuteText()}", style = MaterialTheme.typography.bodySmall)
-            }
-            summary?.let { Text("号码 ${it.phone}", style = MaterialTheme.typography.bodySmall) }
-        }
-    }
-}
-
-/** 环形进度：轨道灰 + 按状态色画弧；进度 = `commonUsedKb / commonTotalKb`，调用方已 coerce 到 [0,1]。 */
-@Composable
-private fun ProgressRing(progress: Float, color: Color) {
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(modifier = Modifier.size(96.dp)) {
-        val strokeWidth = 10.dp.toPx()
-        val inset = strokeWidth / 2f
-        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-        drawArc(
-            color = trackColor,
-            startAngle = -90f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = arcSize,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-        )
-        val sweep = 360f * progress.coerceIn(0f, 1f)
-        if (sweep > 0f) {
-            drawArc(
-                color = color,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                text = "本月共 ${summary?.commonTotalKb.flowText()} · ${PlanCalculator.allowanceLine(allowance)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
             )
         }
     }
 }
 
 /**
- * 计算层卡片（M4）：等级只用 `PlanStatus.evaluate` 的返回值，文案与颜色都来自 `PlanCalculator`，
- * 本组件不重算偏差（PLAN §11 / P4）。任何输入为 null 时显示「—」，不显示 NaN。
- * 日均可用已由主卡片展示，本卡不再重复，只保留用量/预测/趋势。
+ * 每日用量折线图：7 日 / 本月可切换；点位来自 `SnapshotRules.dailyUsageKb`，
+ * 断档日不产出点（图上缺口，不填 0）。纯自绘 Canvas，无新增依赖。
  */
 @Composable
-private fun PlanCard(graph: AppGraph, summary: FlowSummary, now: Instant) {
+private fun TrendCard(graph: AppGraph, summary: FlowSummary?, now: Instant) {
+    var range by remember { mutableStateOf(ChartRange.WEEK) }
     val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())
+    val colors = MaterialTheme.colorScheme
     val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
     val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
-    val status = PlanStatus.evaluate(summary, elapsed, daysInMonth)
-    val allowance = PlanCalculator.dailyAllowanceKb(summary, elapsed, daysInMonth)
-    val forecast = PlanCalculator.forecastState(summary, elapsed, daysInMonth, now, CN_ZONE)
+    val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
     val trend = SnapshotRules.trendWarning(snapshots, allowance)
+    val usage = SnapshotRules.dailyUsageKb(snapshots, range.days)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    PlanCalculator.statusLabel(status),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(PlanCalculator.statusColorArgb(status).toInt()),
-                )
-                Text(
-                    PlanCalculator.usageLine(summary, status),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("每日用量", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChartRange.entries.forEach { entry ->
+                        Text(
+                            text = entry.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (range == entry) colors.primary else colors.onSurfaceVariant,
+                            fontWeight = if (range == entry) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.clickable { range = entry },
+                        )
+                    }
+                }
             }
-            Text(PlanCalculator.forecastText(forecast), style = MaterialTheme.typography.bodyMedium)
-            Text(PlanCalculator.trendText(trend.level), style = MaterialTheme.typography.bodySmall)
+            if (usage.isEmpty()) {
+                Text(
+                    text = "快照不足，暂不画趋势。连续刷新几天后即可看到每日用量。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            } else {
+                UsageChart(points = usage, primary = colors.primary, secondary = colors.secondary, muted = colors.onSurfaceVariant)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    usage.forEach { point ->
+                        Text(
+                            text = "${point.date.monthValue}/${point.date.dayOfMonth}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                            color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = PlanCalculator.trendText(trend.level),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 折线 + 面积 + 日均虚线，坐标由点位数量与最大值线性归一，不做业务计算。 */
+@Composable
+private fun UsageChart(points: List<DailyUsage>, primary: Color, secondary: Color, muted: Color) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(104.dp)) {
+        val pad = 8.dp.toPx()
+        val height = size.height - pad * 2f
+        val maxValue = points.maxOf { it.usedKb }.toFloat().coerceAtLeast(1f)
+        // x 与下方等分标签共用同一公式：第 i 格中心 = (i + 0.5) * W / n，保证刻度对齐
+        fun xOf(index: Int): Float = (index + 0.5f) * size.width / points.size.toFloat()
+        fun yOf(kb: Long): Float = pad + height - (kb.toFloat() / maxValue) * height
+
+        drawLine(muted, Offset(0f, size.height - pad), Offset(size.width, size.height - pad), 1.dp.toPx())
+        val avg = points.map { it.usedKb }.average().toFloat()
+        val avgY = yOf(avg.toLong())
+        drawPath(
+            path = Path().apply {
+                moveTo(xOf(0), avgY)
+                lineTo(xOf(points.lastIndex), avgY)
+            },
+            color = muted,
+            style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
+        )
+
+        val coords = points.mapIndexed { index, point ->
+            Offset(xOf(index), yOf(point.usedKb))
+        }
+        drawPath(
+            path = Path().apply {
+                moveTo(coords.first().x, size.height - pad)
+                coords.forEach { lineTo(it.x, it.y) }
+                lineTo(coords.last().x, size.height - pad)
+                close()
+            },
+            color = primary.copy(alpha = 0.18f),
+        )
+        drawPath(
+            path = Path().apply {
+                moveTo(coords.first().x, coords.first().y)
+                coords.drop(1).forEach { lineTo(it.x, it.y) }
+            },
+            color = primary,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+        )
+        drawCircle(secondary, radius = 3.5.dp.toPx(), center = coords.last())
+    }
+}
+
+/** 告警行：一行文字，不单独占一张卡；文案来自 PlanCalculator，不在此重算预测。 */
+@Composable
+private fun AlertLine(summary: FlowSummary?, forecast: ForecastState?) {
+    if (summary == null) return
+    val colors = MaterialTheme.colorScheme
+    val exhausted = forecast is ForecastState.Value && forecast.exhaustDate != null
+    val message = PlanCalculator.forecastText(forecast)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(modifier = Modifier.height(18.dp).padding(end = 8.dp)) {
+            drawLine(
+                if (exhausted) colors.error else colors.onSurfaceVariant,
+                Offset(1.dp.toPx(), 0f),
+                Offset(1.dp.toPx(), size.height),
+                3.dp.toPx(),
+            )
+        }
+        Text(message, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** 账户细节默认收起：欠费不再与剩余流量抢注意力（用户确认「全收起，欠费不露」）。 */
+@Composable
+private fun AccountFold(summary: FlowSummary?) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("语音、欠费、余额与套餐详情", style = MaterialTheme.typography.bodyMedium)
+                Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded && summary != null) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("剩余语音 ${summary.voiceGeneralBalanceMin.minuteText()}", style = MaterialTheme.typography.bodySmall)
+                    Text("已用语音 ${summary.voiceGeneralUsedMin.minuteText()}", style = MaterialTheme.typography.bodySmall)
+                    Text("当前欠费 ${summary.arrearYuan.yuanText()}", style = MaterialTheme.typography.bodySmall)
+                    Text("账户余额 ${summary.balanceYuan.yuanText()}", style = MaterialTheme.typography.bodySmall)
+                    Text("短信剩余 ${summary.smsLeft.smsText()}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "套餐总量 已用 ${summary.totalAmountUsedKb.flowText()} / 总量 ${summary.totalAmountTotalKb.flowText()}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "专用流量 已用 ${summary.specialUsedKb.flowText()} / 剩余 ${summary.specialBalanceKb.flowText()}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    summary.voiceDedicatedBalanceMin?.let {
+                        Text("专用语音剩余 ${it.minuteText()}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("号码 ${summary.phone}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/** 流量包明细默认收起，保持首屏安静。 */
+@Composable
+private fun FlowPackageFold(summary: FlowSummary) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("流量包明细", style = MaterialTheme.typography.bodyMedium)
+                Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (expanded) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    summary.items.forEach { detail ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(detail.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text(detail.detailLine(), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
         }
     }
 }
