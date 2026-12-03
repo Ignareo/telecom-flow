@@ -74,7 +74,7 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | `data.FlowParserTest` | 四分支、字符串数值、空串≠0、缺节点 null、语音通用/专用、欠费回落 |
 | `data.PayloadParserTest` | `v` 缺失/非 2/字符串、必填缺失、`at` 无 offset、可选字段回落、`importId` 每次新值；`userAgent` 非法（换行 / 制表 / 控制符 / 非 ASCII / 空串）回落默认值并带 warning |
 | `data.ScheduleStateStoreTest` | 启动恢复幂等、`markAuthCorrupted`、同/新 `importId` 行为、字段往返；`onCredentialImported()` 失效进程内标志后 `load()` 不再短路、`notificationPermissionAsked` 往返 |
-| `data.AuthStoreTest` | 密文结构损坏（11 例）：AES-GCM 打包/解包逐字节往返、空 IV / 截断密文 / 非法 Base64 → `read()` 返回 null 且清凭据 + `needsReimport`（N7 后台分支） |
+| `data.AuthStoreTest` | 密文结构损坏（12 例）：AES-GCM 打包/解包逐字节往返、空 IV / 截断密文 / 非法 Base64 → `read()` 返回 null 且清凭据 + `needsReimport`（N7 后台分支）；密文键被写成 `ByteArray`（`byteArrayPreferencesKey` 同名键）→ 捕获 `ClassCastException` 走同一损坏恢复、清键后不重复回调 |
 | `data.SnapshotStoreTest` | first-of-day 不可变、跨月清空、套餐变更、31 条上限、趋势判定；`SnapshotUpdate.Unchanged` 时不改键值（`daily.preferences_pb` 字节逐字节不变、内存缓冲仍是原值） |
 | `data.FlowSummaryCompatTest` | 旧 JSON（缺新字段）解码为 null、新字段往返 |
 | `plan.PlanCalculatorTest` | 等级优先级、阈值边界、`total` null/0 分流、预测分支、文案用 v1.5 口径；`ForecastState.Exhausted` 优先于日期类分支、判定顺序 |

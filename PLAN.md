@@ -608,6 +608,8 @@ data class DailySnapshot(
 | `datastore/daily.preferences_pb` | 最近 31 条 `DailySnapshot` | 环形缓冲，超限丢最旧；app-private 明文 |
 | `cacheDir/last_raw.json` | 最近一次原始响应 | 唯一开关是 `RAW_CACHE_ENABLED`：**debug=true**（写）；**releaseLike=false、release=false**（都不写）——`releaseLike` 虽 `debuggable=true` 也不写。app-private 明文，不参与渲染（N6） |
 
+**已知限制（类型化键的类型错配）**：`Preferences.Key<T>` 只按 name 判等，读取时假设盘上值的类型与声明一致；同名字段被写成其它类型（外部篡改、旧版本迁移、未来把字段改成 `bytes`）会让调用点 `checkcast` 抛 `ClassCastException`，而不是走「值缺失」路径。当前只有 `AuthStore.read()` 兜底：读取密文键时捕获 `ClassCastException` → 清键 + 走 `handleCorruption()`（`needsReimport = true`）→ 返回 `null`。`ScheduleStateStore` / `FlowStore` / `SnapshotStore` 的同类错配**未兜底**，属已知限制——仅外部篡改或字段类型迁移可触发，DataStore 自身的 protobuf 损坏仍走既有异常路径。
+
 数据流（三段，各自只依赖上一段产物）：
 
 1. **payload → `AuthCredential`**：解析 + 校验 + 可选字段解析为最终有效值并生成新 `importId`（§5.5）→ 三步写序（唯一收口点 `AppGraph.importCredential()`，整体在 `NonCancellable` 中，页面退出 / 切换 Tab 不中断）：原子写 `auth.preferences_pb` → 复位 `ScheduleState.needsReimport` / `reimportPrompted` / `failStreak` / `nextEligibleAt` 并写 `acknowledgedImportId = importId` → 重排 alarm。**跨 DataStore 非原子**（不引入跨库事务），中途崩溃由启动恢复兜底（见下）。

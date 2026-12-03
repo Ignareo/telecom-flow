@@ -76,12 +76,13 @@ class AuthStore(
      * 读凭据。任何**损坏**都必须在这里被吞掉并转成 `handleCorruption()`，
      * 不允许异常穿透到 `ScheduleStateStore.load()` / `RefreshCoordinator`：
      * 目前覆盖 Keystore 类（AEADBadTag / KeyStore / GeneralSecurity）、反序列化
-     * （SerializationException）与密文结构损坏（IllegalArgumentException /
-     * IndexOutOfBoundsException，见 [AuthBlobCodec]）。
+     * （SerializationException）、密文结构损坏（IllegalArgumentException /
+     * IndexOutOfBoundsException，见 [AuthBlobCodec]）与**存储类型错配**
+     * （ClassCastException，见 [readBlob]）。
      */
     override suspend fun read(): AuthCredential? = withContext(io) {
         mutex.withLock {
-            val blob = dataStore.data.first()[KEY_CIPHER] ?: return@withLock null
+            val blob = readBlob() ?: return@withLock null
             try {
                 AppJson.decodeFromString(AuthCredential.serializer(), decrypt(blob))
             } catch (e: SerializationException) {
@@ -114,6 +115,24 @@ class AuthStore(
                 null
             }
         }
+    }
+
+    /**
+     * 取盘上的密文 blob；缺失返回 null，**类型错配按损坏处理**后也返回 null。
+     *
+     * `Preferences.Key` 只按 name 判等，所以同名字段被写成其它类型（人为篡改、旧版本迁移、
+     * 未来把字段改成 bytes）时，下标访问会在调用点 checkcast 到 String 抛 `ClassCastException`。
+     * 这一行原先在 decrypt 的 try 之外，异常会直接穿透到 `load()` / `RefreshCoordinator`。
+     * 这里复用既有 [handleCorruption]（清键 + onCorrupted），不另写一套清理。
+     */
+    private suspend fun readBlob(): String? = try {
+        dataStore.data.first()[KEY_CIPHER]
+    } catch (e: CancellationException) {
+        throw e   // 协程取消必须上抛（与 handleCorruption() 同一写法）
+    } catch (e: ClassCastException) {
+        Log.w(TAG, "凭据存储类型错配（同名字段不是 String），清凭据并标记重导入", e)
+        handleCorruption()
+        null
     }
 
     override suspend fun write(credential: AuthCredential) {

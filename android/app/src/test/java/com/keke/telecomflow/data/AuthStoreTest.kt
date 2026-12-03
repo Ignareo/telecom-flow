@@ -3,16 +3,19 @@ package com.keke.telecomflow.data
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Rule
@@ -28,7 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * 两段覆盖：
  * 1. [AuthBlobCodec] 纯 JVM 往返与畸形输入（这是历史崩溃点：裸下标访问 + 无长度校验）；
  * 2. `AuthStore.read()` 对损坏 blob 必须**吞掉异常**返回 null 并走 `handleCorruption()`，
- *    不能让 IllegalArgumentException 穿透到 `ScheduleStateStore.load()` / `RefreshCoordinator`。
+ *    不能让 IllegalArgumentException / ClassCastException 穿透到
+ *    `ScheduleStateStore.load()` / `RefreshCoordinator`。
  *
  * 说明：这里能真跑 `read()` 是因为加密层不可用（JVM 无 AndroidKeyStore）之前，
  * 结构校验已经先抛异常 —— 正好验证「结构损坏不进入 Cipher」这条顺序。
@@ -153,6 +157,24 @@ class AuthStoreTest {
         val f = fixture()
         f.putCipher("这不是-base64!!")
 
+        assertNull(f.store.read())
+        assertEquals(1, f.corrupted.get())
+    }
+
+    @Test
+    fun read_typeMismatchedEntry_returnsNullAndClearsKey() = runBlocking {
+        val f = fixture()
+        // 同名键、不同类型：Preferences.Key 只按 name 判等，篡改 / 旧版本迁移都能造出这一格
+        f.dataStore.edit { it[byteArrayPreferencesKey("credential_cipher")] = byteArrayOf(1, 2, 3) }
+
+        assertNull("类型错配必须返回 null 而不是抛 ClassCastException", f.store.read())
+        assertEquals("类型错配必须走 handleCorruption()", 1, f.corrupted.get())
+        assertFalse(
+            "坏类型的数据必须从盘上清除",
+            f.dataStore.data.first().contains(AuthStore.KEY_CIPHER),
+        )
+
+        // 清理后不再重复触发损坏回调
         assertNull(f.store.read())
         assertEquals(1, f.corrupted.get())
     }
