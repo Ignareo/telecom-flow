@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,10 +36,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keke.telecomflow.AppGraph
+import com.keke.telecomflow.R
 import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.data.DailyUsage
 import com.keke.telecomflow.data.SnapshotRules
@@ -120,12 +125,15 @@ fun HomeScreen(
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text(
-                    text = if (darkTheme) "浅色" else "深色",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clickable { onToggleTheme() },
-                )
+                IconButton(onClick = onToggleTheme) {
+                    Icon(
+                        painter = painterResource(
+                            if (darkTheme) R.drawable.ic_theme_light else R.drawable.ic_theme_dark
+                        ),
+                        contentDescription = if (darkTheme) "切换到浅色主题" else "切换到深色主题",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -212,9 +220,23 @@ fun HomeScreen(
                             }
                         }
                     },
-                ) { Text(if (busy) "刷新中…" else "立即刷新") }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_refresh),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(if (busy) "刷新中…" else "立即刷新")
+                }
 
-                Button(onClick = onGoImport) { Text("导入 token") }
+                Button(onClick = onGoImport) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_import),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text("导入 token")
+                }
             }
         }
 
@@ -534,7 +556,14 @@ private fun AccountFold(summary: FlowSummary?) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("语音、欠费、余额与套餐详情", style = MaterialTheme.typography.bodyMedium)
-                Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    painter = painterResource(
+                        if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
+                    ),
+                    contentDescription = if (expanded) "收起" else "展开",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (expanded && summary != null) {
                 Column(
@@ -576,7 +605,14 @@ private fun FlowPackageFold(summary: FlowSummary) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("流量包明细", style = MaterialTheme.typography.bodyMedium)
-                Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    painter = painterResource(
+                        if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
+                    ),
+                    contentDescription = if (expanded) "收起" else "展开",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (expanded) {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

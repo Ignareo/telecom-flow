@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -18,13 +19,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.keke.telecomflow.AppGraph
+import com.keke.telecomflow.R
 import kotlinx.coroutines.launch
 
-private enum class RootTab(val label: String) { HOME("首页"), IMPORT("导入"), SETTINGS("设置") }
+private enum class RootTab(val label: String, val icon: Int) {
+    HOME("首页", R.drawable.ic_home),
+    IMPORT("导入", R.drawable.ic_import),
+    SETTINGS("设置", R.drawable.ic_settings),
+}
 
 /**
  * 三页导航：首页 / 导入页 / 设置页。
@@ -76,7 +83,7 @@ fun AppRoot(
                     NavigationBarItem(
                         selected = tab == entry,
                         onClick = { tab = entry },
-                        icon = { Text(entry.label.take(1)) },
+                        icon = { Icon(painterResource(entry.icon), contentDescription = null) },
                         label = { Text(entry.label) },
                     )
                 }
