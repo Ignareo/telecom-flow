@@ -183,8 +183,61 @@ apkanalyzer manifest print <apk> | grep -i allowBackup      # 期望 false
 apkanalyzer manifest print <apk> | grep -i debuggable       # 期望不存在/为 false
 ```
 
-签名：`release` 用 release keystore，路径与密码走环境变量（`KEYSTORE_PATH` / `KEYSTORE_PASSWORD`），
-`*.jks` / `keystore.properties` 已 gitignore。`releaseLike` 用 debug 签名，只用于本机取证，不可发布。
+### 6.1 出正式包（签名 + 装机）
+
+**版本号唯一来源**：`android/app/build.gradle.kts` 的 `versionCode` / `versionName`（当前 `2` / `0.2.0`）；
+改版本只动这一处。
+
+**签名策略**（`signingConfigs.release`）：
+
+| 情形 | 用哪张证书 | 结果 |
+|---|---|---|
+| 无 `android/keystore.properties` | `$HOME/.android/debug.keystore`（`CN=Android Debug`） | 与设备已装包同证书，`install -r` 原地升级，datastore 里的凭据与历史保留 |
+| 有 `android/keystore.properties`（gitignore，权限 600） | 文件里的 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 四项 | 覆盖默认，无需改代码 |
+
+- 0.2.0 用 debug 证书出包（`apksigner verify --print-certs` 可复核证书 SHA-256
+  `79e2c999ee85ae4380e55aa41bd4c8e8f44a7ae55393e2ce0a6b18e8fe941c84`）。
+- `releaseLike` 仍是 debug 签名，只作本机取证，不可发布。
+- 以前会出 `app-release-unsigned.apk` 的原因：AGP 只对配置了 `signingConfig` 的 buildType 签名，
+  而 `release` 当时没配。
+
+**出包与校验**：
+
+```bash
+$ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:assembleRelease
+# → android/app/build/outputs/apk/release/app-release.apk（已签名，不再产出 unsigned）
+
+APK=<repo>/android/app/build/outputs/apk/release/app-release.apk
+apksigner verify --print-certs "$APK"     # 证书指纹必须与已装包一致
+tools/check_size.sh "$APK"                # 0=未超限 / 1=超限 / 2=找不到 APK（阈值 6291456 字节）
+shasum -a 256 "$APK"
+```
+
+0.2.0 实测：4,808,980 字节（4.58 MiB，阈值 6291456 字节，`check_size` 退出 0）；
+`install -r` 原地升级成功、数据保留。
+
+**装机**：
+
+```bash
+adb -s <serial> install -r <repo>/android/app/build/outputs/apk/release/app-release.apk
+```
+
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE` = 新包与已装包证书不同。**不要 `adb uninstall`**（等于清
+datastore：凭据、快照、调度状态全丢）。两条出路：
+
+1. 回到与已装包同证书出包（默认路径）；
+2. 接受清数据升级：卸载 → 装新包 → 重新粘贴导入 token。
+
+**切换到独立发布证书**（可选，代价是清一次数据）：
+
+```bash
+keytool -genkeypair -v -keystore <repo>/android/release.jks \
+  -alias telecomflow -keyalg RSA -keysize 2048 -validity 10000
+# 再写 android/keystore.properties（600）四项，然后仍用上面同一套 assembleRelease 命令出包
+```
+
+`*.jks` 与 `keystore.properties` 已 gitignore；之后每次升级都必须用同一张证书，
+否则重蹈 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。
 
 ## 7. 故障排查
 

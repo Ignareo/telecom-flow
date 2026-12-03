@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,8 +16,8 @@ android {
         applicationId = "com.keke.telecomflow"
         minSdk = 36
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh")
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -25,6 +26,32 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    /**
+     * 自用侧载签名：默认复用 `~/.android/debug.keystore`（`CN=Android Debug`）。
+     *
+     * 为什么用 debug 证书：设备上已装的包就是同一张证书
+     * （SHA-256 `79e2c999…1c84`），`adb install -r` 才能原地升级、保住 datastore 里的真实凭据与历史。
+     * 换独立发布证书会让已装包与新包签名不一致，必须先卸载（等于清数据）——那是另一条路径。
+     * 需要正式证书时在 `android/keystore.properties`（已 gitignore）放四项即可覆盖，无需改代码。
+     */
+    signingConfigs {
+        create("release") {
+            val propsFile = rootProject.file("keystore.properties")
+            if (propsFile.exists()) {
+                val props = Properties().apply { propsFile.inputStream().use { load(it) } }
+                storeFile = rootProject.file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            } else {
+                storeFile = File(System.getProperty("user.home"), ".android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
@@ -38,6 +65,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "RAW_CACHE_ENABLED", "false")
             buildConfigField("boolean", "DEBUG_TOOLS_ENABLED", "false")
+            signingConfig = signingConfigs.getByName("release")  // 不再产出 unsigned 包
         }
         create("releaseLike") {
             initWith(getByName("release"))                      // 与 release 同 minify/shrink/RAW_CACHE_ENABLED=false

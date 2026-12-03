@@ -42,7 +42,7 @@ $ANDROID_TOOLCHAIN_HOME/gw <repo>/android <task>
 :app:compileDebugAndroidTestKotlin      # 只编译 instrumentation
 :app:connectedDebugAndroidTest          # 真机 instrumentation
 :app:assembleReleaseLike                # 取证变体（debuggable=true、RAW_CACHE_ENABLED=false）
-:app:assembleRelease                    # 发布产物（R8 + 资源裁剪）
+:app:assembleRelease                    # 发布产物（R8 + 资源裁剪；已签名，证书策略见 docs/operations.md §6.1）
 tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2 找不到 APK
 ```
 
