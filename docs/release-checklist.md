@@ -46,7 +46,7 @@
   ```bash
   tools/check_size.sh android/app/build/outputs/apk/release/TelecomFlow-v<版本>-release.apk
   # 退出码：0 通过 / 1 超限 / 2 找不到 APK；阈值 6,291,456 字节
-  # 基线：4,911,290 字节（4.68 MiB），余量 1,380,166 字节
+  # 基线（v1.1.0 发布包，正式证书签名）：4,909,394 字节（4.68 MiB），余量 1,382,062 字节
   ```
 - [ ] **APK 元信息对账**（包名 / 版本 / SDK / ABI / 无 debuggable）：
   ```bash
@@ -115,7 +115,7 @@
   - 系统要求：Android 16 及以上（minSdk 36），仅 arm64-v8a
   - 下载 `TelecomFlow-v1.1.0-release.apk` 后侧载；升级用 `adb install -r` 可保留数据
   - SHA-256：`<sha256>`
-  - 签名：调试证书 `CN=Android Debug`（详见 SECURITY.md），仅供自用，不作为可信分发渠道
+  - 签名：自签发布证书 `CN=telecom-flow`（V2 + V3，指纹 4a6dc6b2…c9f17d40，详见 SECURITY.md）
 
   ### 已知限制
   - 只支持中国电信；不支持负一屏（未验证）
@@ -202,13 +202,14 @@
 
 | 项 | 路径 |
 |---|---|
-| 汇总 | `evidence/release-prep/build/00-SUMMARY.md` |
+| 汇总（签名前构建） | `evidence/release-prep/build/00-SUMMARY.md` |
 | 全量单测 | `evidence/release-prep/build/01-unit-tests.log`（413 / 0 / 1 skipped） |
 | assembleRelease | `evidence/release-prep/build/02-assemble-release.log` |
 | check_size | `evidence/release-prep/build/03-check-size.log`（4.68 MiB，退出 0） |
 | aapt2 badging | `evidence/release-prep/build/04-aapt2-badging.log` |
-| 签名证书 | `evidence/release-prep/build/05-apksigner-certs.log`（`CN=Android Debug`） |
+| 签名证书 | `evidence/release-prep/release-signed/03-apksigner-verify.log`、`07-signature-scheme-matrix.log`（`CN=telecom-flow`，V2 + V3） |
+| 正式签名包摘要 | `evidence/release-prep/release-signed/00-SIGNED-SUMMARY.md`（4,909,394 B / sha256 0e98af…ade42） |
 | instrumentation 编译 | `evidence/release-prep/build/06-compile-androidtest.log` |
 | 体积构成 | `evidence/release-prep/build/07-apk-contents.log` |
-| SHA-256 | `evidence/release-prep/build/08-apk-sha256.log` |
+| SHA-256（签名前构建） | `evidence/release-prep/build/08-apk-sha256.log` |
 | 发布包文件改动 | `evidence/release-prep/release-pack.log` |
