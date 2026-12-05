@@ -6,13 +6,14 @@
 | 文档 | 一句话定位 |
 |---|---|
 | [onboarding.md](onboarding.md) | 项目是什么、不是什么、目录速览、5 分钟跑起来、常用命令、已知坑 |
-| [architecture.md](architecture.md) | 分层与依赖、三条数据流、关键类职责表、存储布局、线程模型 |
+| [architecture.md](architecture.md) | 分层与依赖、四条数据流、关键类职责表、存储布局、线程模型 |
 | [refresh-policy.md](refresh-policy.md) | 刷新链唯一契约：触发源、闸门顺序、防抖/静默/退避、alarm 闭环、Worker 结果 |
-| [ui-spec.md](ui-spec.md) | 显示口径 v1.5、首页四类横幅、环形进度与状态色、设置页、通知、小组件、导入页 |
+| [ui-spec.md](ui-spec.md) | 显示口径 v1.6、首页四类横幅与状态色、本机已用卡片、每日用量折线图、设置页、通知、小组件、导入页 |
 | [protocol.md](protocol.md) | 查询接口、凯撒 +2、响应结构、错误码、token_v2 payload v2、电脑端登录接口 |
 | [tools.md](tools.md) | 电脑端脚本：`get_token.py` 两路线与退出码、`fetch_sample.py`、`pb_state.py`、fixtures 与脱敏 |
 | [testing.md](testing.md) | 测试矩阵、命令、离线注意、负向断言清单（S/N 摘要 + 指针）、证据规范 |
 | [operations.md](operations.md) | 真机安装与取证、N6 releaseLike 取证、体积门禁、设备基线、故障排查 |
+| [release-checklist.md](release-checklist.md) | 把当前工作区发成 Release 的逐项清单（命令 + 证据路径 + 实测基线） |
 
 仓库根另有两份必读：[`../README.md`](../README.md)（GitHub 落地页：功能与快速开始）、
 [`../AGENTS.md`](../AGENTS.md)（AI 上手手册：写域、不变量、提交检查清单）。
@@ -27,7 +28,7 @@
 目标：知道这个 App 干什么、数据从哪来到哪去、改坏哪里会出事。
 
 1. [onboarding.md](onboarding.md) 全文（约 8 分钟）：项目定位 → 一页架构图 → 目录速览 → 5 分钟跑起来。
-2. [architecture.md](architecture.md) 的「三条数据流」与「关键类职责表」（约 5 分钟）：
+2. [architecture.md](architecture.md) 的「四条数据流」与「关键类职责表」（约 5 分钟）：
    记住两个唯一——**唯一出网点 `worker/RefreshCoordinator`**、**唯一格式化出口 `ui/Format.kt`**。
 3. [refresh-policy.md](refresh-policy.md) 的「触发源矩阵」与「闸门顺序」（约 2 分钟）：
    知道 5 个触发源最终都收敛到一个 `shouldRun`。
@@ -52,7 +53,7 @@
 
 目标：改首页、通知、小组件文案或布局，不改计算口径。
 
-1. [ui-spec.md](ui-spec.md) 全文——显示口径 v1.5 的示例表在这里。
+1. [ui-spec.md](ui-spec.md) 全文——显示口径 v1.6 的示例表在这里。
 2. 对照代码：`ui/Format.kt`（唯一格式化出口）、`ui/HomeScreen.kt`（首页与四类横幅）、
    `plan/PlanCalculator.kt`（等级判定与文案，**不要在 UI 里重算偏差**）。
 3. 单测：`ui.FormatTest`（含 0/null 区分与 GB/MB 边界）、`plan.PlanCalculatorTest`。
@@ -85,6 +86,8 @@
 | [`../tools/research-sms-login.md`](../tools/research-sms-login.md) | 短信验证码登录路线调研（已跑通，落地为 `get_token.py --sms`） |
 | [`../tools/research-m5.md`](../tools/research-m5.md) | M5（OriginOS 原子组件 / 负一屏）调研，含「事实 / 推断 / 未知」分级与待真机验证清单 |
 | [`../tools/probe_README.md`](../tools/probe_README.md) | 真机只读取证脚本 `probe_device.sh` 的用法 |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | 逐版本变更（用户可感知） |
+| [`../SECURITY.md`](../SECURITY.md) | 安全模型、支持版本、漏洞报告方式 |
 
 ## 维护约定
 

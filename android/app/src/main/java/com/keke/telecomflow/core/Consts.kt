@@ -37,6 +37,34 @@ object Consts {
     const val UNIQUE_WORK_ONCE: String = "refresh-once"
     const val UNIQUE_WORK_PERIODIC: String = "refresh-periodic"
 
+    // 小组件外观（PLAN §9）
+    /** 卡片底色不透明度默认百分比（0–100）；只作用于底色，文字与图标恒全不透明。 */
+    const val WIDGET_DEFAULT_OPACITY_PCT: Int = 85
+
+    // 本机用量（PLAN §8「本机已用」本地数据源）
+    /** nsm 入参：`ConnectivityManager.TYPE_MOBILE`（= 0），常量值直接内联避免 core 依赖 Android 类。 */
+    const val NETWORK_TYPE_MOBILE_CELLULAR: Int = 0
+    /** 单次采样的整段超时（官方说明可能耗时数秒，必须在工作线程调用）。 */
+    val LOCAL_USAGE_SAMPLE_TIMEOUT: Duration = Duration.ofSeconds(8)
+    /** 覆盖度三档：窗口起点到最早可读桶之间丢失 ≤ 该小时数，视为整月可读（桶边界误差）。 */
+    const val LOST_TOLERANT_HOURS: Long = 2L
+    /** 对账「一致」档默认阈值（50MB）：|本机 − 账单| ≤ 该值视为相同、采信账单、首页卡片不展示。 */
+    const val RECONCILE_EQUAL_KB: Long = 50L * 1024L
+    /** 设置页可选阈值（30 / 50 / 100 MB）；默认取 [RECONCILE_EQUAL_KB]。 */
+    val RECONCILE_EQUAL_OPTIONS_KB: List<Long> = listOf(30L, 50L, 100L).map { it * 1024L }
+
+    // 月底预测（PLAN §11.3）
+    /** 速度窗口：近 N 个「完整日」（不含今天）。 */
+    const val FORECAST_ROLLING_DAYS: Int = 7
+    /** 可用完整日少于该值时不给预测（「本月初，暂不预测」）。 */
+    const val FORECAST_MIN_FULL_DAYS: Int = 2
+    /** 逐日采样的整段超时（一天一次 binder 调用，最多 31 次）。 */
+    val LOCAL_DAILY_SAMPLE_TIMEOUT: Duration = Duration.ofSeconds(20)
+    /** 本机每日用量的保留窗口（上月 + 本月，最多 62 条）。 */
+    const val LOCAL_DAILY_KEEP_DAYS: Int = 62
+    /** 存值超过该小时数未更新 → `displayable == Stale`（读数中断，但旧值仍展示）。 */
+    const val LOCAL_USAGE_STALE_HOURS: Long = 24L
+
     // 体积门禁
     const val APK_LIMIT_BYTES: Long = 6L * 1024L * 1024L   // 6291456
 }

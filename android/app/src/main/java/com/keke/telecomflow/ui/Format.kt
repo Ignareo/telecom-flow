@@ -6,6 +6,7 @@ import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 显示层唯一格式化出口（PLAN §9 显示口径；UI 与小组件共用，不许各算一套）。
@@ -104,4 +105,55 @@ fun Instant?.agoText(now: Instant): String {
         minutes < 60L -> "$minutes 分钟前"
         else -> "${minutes / 60} 小时前"
     }
+}
+
+// ---- 本机用量（PLAN §9 显示口径）：首页卡片与设置页诊断区共用，禁止在 Composable 里自拼单位 ----
+
+/**
+ * 带符号流量：`null → —`、`0 → 0 GB`、正 → `+1.2 GB`、负 → `-280 MB`。
+ *
+ * 内部复用 [flowText]，保证与账单/剩余同一口径；0 不带符号（`0 GB` 不是 `+0 GB`）。
+ */
+fun Long?.signedFlowText(): String {
+    if (this == null) return DASH
+    if (this == 0L) return 0L.flowText()
+    val sign = if (this > 0L) "+" else "-"
+    return sign + abs(this).flowText()
+}
+
+/**
+ * 覆盖时长：`null → —`；`< 1 小时 → 不足 1 小时`；`< 24 小时 → N 小时`；
+ * 否则 `N 天` 或 `N 天 M 小时`（M = 0 时省略）。负数属防御路径，按 0 处理。
+ */
+fun coverageText(hours: Long?): String {
+    if (hours == null) return DASH
+    val h = if (hours < 0L) 0L else hours
+    if (h < 1L) return "不足 1 小时"
+    if (h < 24L) return "$h 小时"
+    val days = h / 24L
+    val rest = h % 24L
+    return if (rest == 0L) "$days 天" else "$days 天 $rest 小时"
+}
+
+/** 已过时长（「本月已过 X」）：与 [coverageText] 同规则，避免两套时长文案。 */
+fun elapsedText(hours: Long?): String = coverageText(hours)
+
+
+
+/** 对账阈值（KB → `30 MB` / `50 MB` / `100 MB`）：设置页档位标签与首页提示共用，禁止 UI 自拼单位。 */
+fun Long?.thresholdText(): String = if (this == null) DASH else "${this / 1024} MB"
+
+
+/**
+ * Y 轴刻度标签：**只留数字、不带任何单位字符**（用户口径：`7` / `3.2` / `0`）。
+ *
+ * 数值语义为 GB：整数不带小数（`7` / `100`），非整数保留一位、去尾零（`3.2` / `0.5`），0 → `0`。
+ * 轴列宽按这些标签自适应（上限 40dp），单位由上下文（本机月流量）隐含，不再展示。
+ */
+fun Long?.axisLabel(): String {
+    if (this == null) return DASH
+    val gb = BigDecimal.valueOf(this)
+        .divide(BigDecimal.valueOf(1024L * 1024L), 1, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+    return gb.toPlainString()
 }

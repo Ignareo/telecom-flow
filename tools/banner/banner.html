@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  用途：README 首屏 banner（1280×420）。由 github-readme 技能模板 assets/banner/shots-dark.html 改造：
+        深色底 + 手机拼贴，右侧两台手机直接贴 docs/media 下的界面预览图（视觉稿渲染，非真机截图）。
+
+  生成：
+    bash ~/.dsh/skills/github-readme/scripts/render_banner.sh tools/banner/banner.html docs/media/banner.png 1280 420
+
+  改文案：改下面标了「替换：」的三处（项目名 / 定位句 / 指标行）。
+  换图：把 .shot 的 src 换成 docs/media 下的新图，并把 .phone 的 aspect-ratio 改成该图的实际宽高比。
+-->
+<head>
+<meta charset="utf-8">
+<title>banner · telecom-flow</title>
+<style>
+:root{
+  --accent:#48E5A0;          /* 绿：App 主色 */
+  --cool:#7FB2A6;            /* 灰绿：英文副标与次文字 */
+  --bg:#0E1A17;              /* 深色底，与 App 深色主题同源 */
+  --fg:#E6F0EB;
+  --muted:#8CA69A;
+  --grid:rgba(160,200,186,.045);
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden}
+body{
+  background:var(--bg);
+  color:var(--fg);
+  font-family:"PingFang SC","Hiragino Sans GB",-apple-system,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.grid{
+  position:absolute;inset:0;
+  background-image:
+    repeating-linear-gradient(to right, transparent 0, transparent calc(4.5vmin - 1px), var(--grid) calc(4.5vmin - 1px), var(--grid) 4.5vmin),
+    repeating-linear-gradient(to bottom, transparent 0, transparent calc(4.5vmin - 1px), var(--grid) calc(4.5vmin - 1px), var(--grid) 4.5vmin);
+}
+.glow{
+  position:absolute;inset:0;
+  background:radial-gradient(55% 80% at 84% 48%, rgba(72,229,160,.10), transparent 72%);
+}
+.stage{
+  position:relative;
+  width:100vw;height:100vh;
+  display:flex;align-items:center;
+  gap:1.5vw;
+  padding:0 0 0 6vw;
+}
+.copy{flex:0 0 47%;min-width:0}
+.title{
+  margin:0;
+  font-size:clamp(2.2rem,1.5vw + 11.5vmin,4.4rem);
+  line-height:1.06;font-weight:800;letter-spacing:.01em;white-space:nowrap;
+}
+.latin{
+  margin:2.4vmin 0 0;
+  font-size:clamp(.8rem,.6vw + 2.6vmin,1.6rem);
+  font-weight:600;letter-spacing:.24em;text-transform:uppercase;
+  color:var(--cool);white-space:nowrap;
+}
+.tagline{
+  margin:5.4vmin 0 0;
+  font-size:clamp(.95rem,.8vw + 3.2vmin,2.1rem);
+  font-weight:400;line-height:1.5;color:#CCD6E2;white-space:nowrap;
+}
+.metrics{
+  margin:3.6vmin 0 0;
+  font-size:clamp(.9rem,.6vw + 2.4vmin,1.7rem);
+  font-weight:500;letter-spacing:.03em;color:var(--muted);white-space:nowrap;
+}
+.metrics b{color:var(--fg);font-weight:700}
+.metrics .sep{color:var(--accent);margin:0 .5em}
+.art{flex:1;display:flex;align-items:center;justify-content:flex-end;min-width:0;padding-right:1.8vw}
+.phones{display:flex;align-items:center}
+.phone{
+  position:relative;
+  height:92vh;aspect-ratio:1260 / 2788;
+  flex:0 0 auto;
+  border-radius:2.1vw;
+  padding:.55vw;
+  border:1px solid rgba(255,255,255,.22);
+  background:linear-gradient(155deg,#2A3545 0%,#161E2A 55%,#0D131C 100%);
+  box-shadow:0 2.2vh 5vh rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.05);
+  overflow:hidden;
+}
+.phone.back{transform:translate(-26%,0) scale(.93);z-index:1}
+.phone.front{z-index:2}
+.screen{
+  height:100%;width:100%;
+  border-radius:1.7vw;
+  overflow:hidden;
+  background:#0A0F18;
+}
+.screen img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
+.corner{
+  position:absolute;left:6vw;bottom:3.6vh;
+  font-size:clamp(.72rem,1.05vw,1.05rem);
+  letter-spacing:.05em;color:var(--muted);white-space:nowrap;
+}
+</style>
+</head>
+<body>
+  <div class="grid" aria-hidden="true"></div>
+  <div class="glow" aria-hidden="true"></div>
+
+  <div class="stage">
+    <section class="copy">
+      <!-- 替换：项目名 -->
+      <h1 class="title">电信流量助手</h1>
+      <!-- 替换：英文副标 -->
+      <p class="latin">Telecom Flow</p>
+      <!-- 替换：定位句 -->
+      <p class="tagline">剩余流量一屏看清</p>
+      <!-- 替换：指标行 -->
+      <p class="metrics"><b>三处同源</b> <span class="sep">·</span> <b>4.7 MB</b> <span class="sep">·</span> 无服务器</p>
+    </section>
+
+    <section class="art" aria-hidden="true">
+      <div class="phones">
+        <div class="phone back">
+          <div class="screen"><img src="../../docs/media/preview-light.png" alt=""></div>
+        </div>
+        <div class="phone front">
+          <div class="screen"><img src="../../docs/media/preview-dark.png" alt=""></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 替换：角标 -->
+  <div class="corner">Android 16+ · arm64-v8a · 侧载自用</div>
+</body>
+</html>

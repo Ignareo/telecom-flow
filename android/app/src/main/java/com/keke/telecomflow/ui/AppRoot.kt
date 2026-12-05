@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.keke.telecomflow.AppGraph
 import com.keke.telecomflow.R
+import com.keke.telecomflow.local.UsageAccess
 import kotlinx.coroutines.launch
 
 private enum class RootTab(val label: String, val icon: Int) {
@@ -66,6 +67,10 @@ fun AppRoot(
     var exactAvailable by remember {
         mutableStateOf(runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false))
     }
+    // 本机用量授权：用户随时可能去系统页改，与通知权限一样每次 ON_RESUME 重读
+    var usageAccessGranted by remember { mutableStateOf(UsageAccess.hasAccess(context)) }
+    val localUsage by graph.localUsageStore.stream().collectAsState(initial = null)
+    val localDaily by graph.localDailyUsageStore.stream().collectAsState(initial = emptyMap())
 
     // 权限弹窗 / 系统设置返回都会触发 ON_RESUME：两个外部授权状态在这里重读，不能只 remember 一次
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -73,6 +78,7 @@ fun AppRoot(
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
         exactAvailable = runCatching { graph.alarmScheduler.canScheduleExactNow() }.getOrDefault(false)
+        usageAccessGranted = UsageAccess.hasAccess(context)
     }
 
     Scaffold(
@@ -98,6 +104,9 @@ fun AppRoot(
                     onToggleTheme = onToggleTheme,
                     summary = summary,
                     scheduleState = scheduleState,
+                    localUsage = localUsage,
+                    usageAccessGranted = usageAccessGranted,
+                    onRequestUsageAccess = { context.openUsageAccessSettings() },
                     notificationGranted = notificationGranted,
                     onGoImport = { tab = RootTab.IMPORT },
                     onRequestNotificationSettings = onRequestNotificationSettings,
@@ -118,10 +127,19 @@ fun AppRoot(
                         // 只在「开启开关且当前未授权」时跳系统授权页；已授权不再打断，关闭开关不跳
                         if (enabled && !exactAvailable) onRequestExactAlarm()
                     },
+                    onWidgetOpacityChange = { pct -> scope.launch { graph.setWidgetOpacity(pct) } },
+                    onWidgetShowTodayToggle = { enabled -> scope.launch { graph.setWidgetShowToday(enabled) } },
+                    onWidgetShowRefreshToggle = { enabled -> scope.launch { graph.setWidgetShowRefresh(enabled) } },
                     onRequestExactAlarm = onRequestExactAlarm,
                     onRequestBatteryWhitelist = onRequestBatteryWhitelist,
                     onRequestNotificationSettings = onRequestNotificationSettings,
                     onReimport = { tab = RootTab.IMPORT },
+                    onReconcileEqualChange = { kb -> scope.launch { graph.setReconcileEqualKb(kb) } },
+                    usageAccessGranted = usageAccessGranted,
+                    localUsage = localUsage,
+                    localDaily = localDaily,
+                    now = graph.clock.now(),
+                    onRequestUsageAccess = { context.openUsageAccessSettings() },
                 )
             }
         }

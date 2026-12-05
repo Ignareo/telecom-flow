@@ -24,7 +24,7 @@ core/                                  基础设施（常量、时间、时钟�
   `RefreshCoordinator.request(Trigger.CONNECTIVITY)`——只做触发，不读调度状态。
 - `core/` 是叶子，谁都能依赖它，它不依赖业务。
 
-## 2. 三条数据流
+## 2. 四条数据流
 
 ### 2.1 刷新链（触发 → 闸门 → 出网 → 落盘）
 
@@ -46,6 +46,7 @@ ScheduleStateStore.update { lastAttemptAt = now }  → 直接 POST（中间不�
 OkHttpTelecomApi.query() → ApiClassifier.classify() → Success / AuthX201 / AuthX110 / HttpError / ParseError
         ▼ Success
 FlowParser.parse() → ScheduleState.lastSuccessAt（先）→ FlowStore.write(fetchedAt 后) → SnapshotStore.record
+        │            → LocalUsageSampler.sample(now) → LocalUsageStore.record（纯本地，异常吞掉）
         │            → OngoingNotifier.update() → WidgetUpdater.updateAll()
         ▼ 收尾（runOnce 的 finally：Run / 各 Skip / 异常都走）
 AlarmScheduler.scheduleQuietly() → nextAlarmCandidate(now, state) → setAndAllowWhileIdle / setExact... → 写 nextAlarmAt
@@ -96,6 +97,30 @@ clearClipboardIfEquals(context, text)           → 仅当剪贴板内容与刚�
 这是**唯一**导入路径（无扫码、无深链、无剪贴板自动读取）。三步**跨 DataStore 非原子**（不引入跨库事务），
 由启动恢复兜底（见 §4.1）。
 
+### 2.4 本机用量链（nsm → 快照 → 首页 / 设置页，零出网）
+
+```
+NetworkStatsManager.querySummaryForDevice(TYPE_MOBILE, null, windowStart, windowEnd)
+   ├─ rx+tx / 1024 → usedKb（双卡合并，与账单同口径）
+   └─ queryDetails → 只取最早桶起点 as coveredFrom（不落任何桶明细）
+        ▼
+NsmLocalUsageSampler.sample(now)          ← now 来自 AppClock；Dispatchers.IO + 8s 超时
+   ├─ 无 GET_USAGE_STATS appop → NO_USAGE_ACCESS（不调 nsm）
+   ├─ SecurityException → NO_USAGE_ACCESS（撤销竞态）；服务缺失 → UNSUPPORTED；其余 → ERROR
+   └─ LocalUsageWindow.coverage() → coverageHours / lostHours（窗口被开机完整覆盖才允许 0）
+        ▼
+LocalUsageRules.decide() → Recorded / Kept（Kept = 零写，不擦旧值、不写 0）
+        ▼
+LocalUsageStore（daily.preferences_pb 的 local_usage_v1 键）
+   ├─▶ ui/HomeScreen.kt：LocalUsageCardStateMapper（纯函数）→ LocalUsageCard
+   │        ├─ 主数值 usedKb.flowText() + 覆盖 coverageText() + 采样 agoText()
+   │        └─ 差值签名：LocalUsageReconcile.reconcile()（UI 不重算）
+   └─▶ ui/SettingsScreen.kt「数据源」诊断区（授权 / 采样 / 窗口 / 覆盖 / 状态）
+```
+
+这段链路**不触碰** `net/`，也不产生任何触发源：采样只挂在 `RefreshCoordinator` 成功路径的第 ④ 步，
+失败不改变 `RunReport`；`Skip` / `X201` / `HttpError` / `ParseError` 分支不采样。通知与小组件**不消费**本机值。
+
 ## 3. 关键类与职责
 
 | 类 / 文件（`android/app/src/main/java/com/keke/telecomflow/`） | 职责 | 不变量 |
@@ -127,12 +152,18 @@ clearClipboardIfEquals(context, text)           → 仅当剪贴板内容与刚�
 | `alarm/AlarmScheduler.kt` | 唯一 alarm 出口、`nextAlarmCandidate`、固定 PendingIntent（requestCode 1001） | 先 `set*` 后写 `nextAlarmAt` |
 | `alarm/*Receiver.kt` + `ReceiverJobs.kt` | `goAsync()` + `AppGraph.scope` + `finally { finish() }`；两段预算：request `RECEIVER_BUDGET_MS = 7000` + 重排 `RESCHEDULE_BUDGET_MS = 2000`，超预算降级为无预算兜底 | 接收器内不做网络、不 `runBlocking` |
 | `plan/PlanCalculator.kt` | 等级判定 `PlanStatus.evaluate`、日均、预测、状态文案与色值 | 偏差判定只此一处 |
-| `ui/Format.kt` | 显示口径 v1.5 唯一实现（`flowText` / `minuteText` / `yuanText` / `pctText` / `signedPctText` / `agoText`） | 数值与单位无空格；null → `—`；百分比只此一处 |
+| `ui/Format.kt` | 显示口径唯一实现（`flowText` / `minuteText` / `yuanText` / `pctText` / `signedPctText` / `agoText` / `signedFlowText` / `coverageText` / `elapsedText`） | 数值与单位无空格；null → `—`；百分比 / 时长只此一处 |
+| `local/LocalUsageWindow.kt` | 本机窗口 `monthStart` / `windowOf` / `coverage`（纯函数） | 固定 `Asia/Shanghai` 自然月，不读设备时区 |
+| `local/LocalUsageRules.kt` | `decide`（Recorded / Kept）+ `displayable`（Current / OtherMonth / Stale / NoData） | `Kept` = 零写；跨月旧值不删除 |
+| `local/LocalUsageReconcile.kt` | 本机 vs 账单差值 / 一致档判定 + `billUsedKb` 取值 | UI 不重算差值；任一 null 不判定 |
+| `local/LocalUsageSampler.kt` | `NsmLocalUsageSampler`：nsm 读整机移动流量（`subscriberId = null`，双卡合并） | 零出网、零 shell；超时 / 异常映射为 status，永不抛 |
+| `local/UsageAccess.kt` | appops `GET_USAGE_STATS` 探测 | 只读；未授予不调 nsm |
+| `data/LocalUsageStore.kt` | `local_usage_v1` 键读写（复用 daily DataStore） | 损坏按 null；`Kept` 不改键值 |
 | `ui/Theme.kt` | 深浅双主题（`AppColors` 语义色：玉 / 琥珀 / 珊瑚） | 跟随系统，不持久化开关 |
 | `data/SnapshotStore.kt#SnapshotRules` | 快照规则 + `todayUsedKb` / `dailyUsageKb` / 趋势判定（纯函数） | 接口无 today 字段，今日读数只此一处派生 |
-| `ui/HomeScreen.kt` | 首页树、四类横幅、首屏读数、流量轨道、自绘折线图、折叠区 | 不重算偏差 / 今日用量；时间只用注入时钟 |
+| `ui/HomeScreen.kt` | 首页树、四类横幅、首屏读数、本机已用卡片、自绘折线图、折叠区 | 不重算偏差 / 今日用量 / 差值；时间只用注入时钟 |
 | `ui/AppRoot.kt` | 三页导航、外部授权状态 `ON_RESUME` 重读 | 写操作全交 `AppGraph` |
-| `ui/SettingsScreen.kt` | 设置页渲染与回调 | 不自己落盘 |
+| `ui/SettingsScreen.kt` | 设置页渲染与回调；「数据源」诊断区（授权 / 采样 / 窗口 / 覆盖 / 状态） | 不自己落盘；诊断数值走 `ui/Format.kt` |
 | `ui/ImportScreen.kt` | 粘贴框 + 即时校验 + 条件清剪贴板 | 失败不覆盖旧凭据 |
 | `notify/RefreshNotifier.kt` | 通知出口接口 + `notifyAction(enabled, canPost)` 三态 | 权限被拒不弹窗 |
 | `notify/OngoingNotifier.kt` | 常驻通知（`setOngoing(true)`、channel `flow_ongoing`、刷新 action） | 通知关 → `cancel()` 且不重建 |
@@ -150,7 +181,7 @@ App 私有目录 `files/datastore/` 下 4 个 Preferences 文件 + `cacheDir` �
 | `datastore/auth.preferences_pb` | `AuthCredential`（key `credential_cipher`） | **Keystore AES-GCM 密文** | `allowBackup=false` + `dataExtractionRules` 排除 cloud-backup / device-transfer |
 | `datastore/schedule.preferences_pb` | `ScheduleState`（13 个键，含 `notificationPermissionAsked`） | 明文 | 闸门唯一状态源；不含 token / 原始 JSON |
 | `datastore/flow.preferences_pb` | `FlowSummary` 单 JSON 值（key `flow`） | 明文 | 组件刷新会反序列化，必须小；`phone` 为自用展示数据 |
-| `datastore/daily.preferences_pb` | 最近 31 条 `DailySnapshot`（key `snapshots`） | 明文 | 环形缓冲，超限丢最旧 |
+| `datastore/daily.preferences_pb` | 最近 31 条 `DailySnapshot`（key `snapshots`）+ 本机已用（key `local_usage_v1`） | 明文 | 环形缓冲，超限丢最旧；两键互不影响 |
 | `cacheDir/last_raw.json` | 最近一次原始响应 | 明文 | 仅 `RAW_CACHE_ENABLED=true`（debug）写；release / releaseLike 不写 |
 
 ### 4.1 写序与幂等恢复

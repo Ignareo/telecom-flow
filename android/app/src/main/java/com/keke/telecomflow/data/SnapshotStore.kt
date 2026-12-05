@@ -102,13 +102,6 @@ object SnapshotRules {
         return result
     }
 
-    /** 近 N 日日均用量（KB）：取 [dailyUsageKb] 的点位均值，不足 1 点返回 null（UI 显示「—」）。 */
-    fun dailyAverageKb(snapshots: List<DailySnapshot>, days: Int): Long? {
-        val points = dailyUsageKb(snapshots, days)
-        if (points.isEmpty()) return null
-        return (points.sumOf { it.usedKb } / points.size.toLong())
-    }
-
     /** 趋势判定：需要 4 条快照 = 3 个连续有效日差，且 3 天都 > 1.5 × 判定时刻的日均可用。 */
     fun trendWarning(snapshots: List<DailySnapshot>, dailyAllowanceKb: Double?): TrendView {
         if (snapshots.size < Consts.TREND_REQUIRED_SNAPSHOTS) {

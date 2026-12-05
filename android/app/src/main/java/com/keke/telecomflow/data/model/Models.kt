@@ -1,5 +1,6 @@
 package com.keke.telecomflow.data.model
 
+import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.serial.DurationMillisSerializer
 import com.keke.telecomflow.data.serial.InstantIso8601Serializer
 import com.keke.telecomflow.data.serial.LocalDateYmdSerializer
@@ -111,6 +112,14 @@ data class ScheduleState(
     val exactAlarmEnabled: Boolean = false,
     /** 通知权限是否已经由前台 Activity 申请过一次（PLAN §7.6：拒绝后不反复弹窗）。 */
     val notificationPermissionAsked: Boolean = false,
+    /** 小组件外观镜像（PLAN §9 v2.0）：卡片底色不透明度百分比（0–100）。调度不读，只供组件渲染。 */
+    val widgetOpacityPct: Int = Consts.WIDGET_DEFAULT_OPACITY_PCT,
+    /** 小组件双列布局的「今日已用」列开关（默认开；关 → 单值布局）。 */
+    val widgetShowToday: Boolean = true,
+    /** 小组件右上刷新图标开关（默认开；关 → 信息区即全部可点区域）。 */
+    val widgetShowRefresh: Boolean = true,
+    /** 对账「视为一致」阈值（KB，默认 50MB；30/50/100 三档）。调度不读，只供展示判定。 */
+    val reconcileEqualKb: Long = Consts.RECONCILE_EQUAL_KB,
 )
 
 /** 有效导入后的复位（PLAN §5.5 第 3 步）：三处调用点共用，禁止各写一套字段组。 */

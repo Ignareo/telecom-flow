@@ -13,6 +13,7 @@ import com.keke.telecomflow.data.model.ScheduleState
 import com.keke.telecomflow.net.ApiOutcome
 import com.keke.telecomflow.net.TelecomApi
 import com.keke.telecomflow.notify.RefreshNotifier
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -51,6 +52,11 @@ class RefreshCoordinator(
     private val rescheduleAlarm: suspend () -> Unit,
     private val online: () -> Boolean,
     private val clock: AppClock,
+    /**
+     * 本机用量采样（写序第 ④ 步，PLAN §8）：只允许在成功路径调用；异常一律吞掉，
+     * **不得**改变 [RunReport]（采样失败 ≠ 网络刷新失败，N15）。
+     */
+    private val recordLocalUsage: (suspend (Instant) -> Unit)? = null,
 ) {
 
     /**
@@ -138,6 +144,9 @@ class RefreshCoordinator(
         // 快照按 first-of-day / 跨月 / 套餐变更规则落盘；缺必需数据不写（§3.6）
         buildSnapshot(summary, now)?.let { snapshot -> recordSnapshot(snapshot) }
 
+        // 写序 ④：本机用量采样（纯本地读，零出网）；异常只记日志，绝不改 RunReport（N15 / 契约格 X1）
+        recordLocalUsageQuietly(now)
+
         notifier.update(
             summary = summary,
             enabled = updated.notificationsEnabled,
@@ -145,6 +154,21 @@ class RefreshCoordinator(
         )
         updateWidgets()   // 组件刷新唯一触发点：成功路径末尾（§6.6）
         return RunReport.Success
+    }
+
+    /**
+     * 写序第 ④ 步的异常边界：采样失败只记日志，**不改** [RunReport]（N15）。
+     * 协程取消照旧上抛，避免把取消吞成成功。
+     */
+    private suspend fun recordLocalUsageQuietly(now: Instant) {
+        val record = recordLocalUsage ?: return
+        try {
+            record(now)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "本机用量采样失败：${error.message}")
+        }
     }
 
     /** 快照必需字段齐才返回；任一为 null 返回 null（不用 0 代替，§3.6）。 */

@@ -1,0 +1,44 @@
+# Android 单测：**只能跑在自托管 runner**，且需手动触发（workflow_dispatch）。
+#
+# 为什么不是 ubuntu-latest：工程是 compileSdk 37 + compileSdkMinor = 2（SDK 37.2），
+# 依赖要求 minCompileSdk 37.1+；GitHub 托管 runner 镜像上没有 platforms;android-37.2（compileSdk 37 + minor 2），
+# 托管 job 必然挂在依赖解析/SDK 校验上，写死一个必失败的矩阵没有意义。
+# 自托管 runner 需满足：已装 android-toolchain（JDK 21 + SDK 37.2 + build-tools 37.0.0），
+# 并打上 label `android-sdk-37`；本工作流**未实跑验证**，属未验证项（见 docs/release-checklist.md）。
+#
+# 本地等价命令：$ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:testDebugUnitTest --rerun-tasks
+name: Android CI (self-hosted)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit-test:
+    runs-on: [self-hosted, android-sdk-37]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: JVM unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: android/app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+          retention-days: 7

@@ -22,7 +22,7 @@
 
 1. 本文件（写域 + 不变量 + 检查清单）
 2. [docs/onboarding.md](docs/onboarding.md)（命令与已知坑）
-3. [docs/architecture.md](docs/architecture.md)（分层、三条数据流、关键类表）
+3. [docs/architecture.md](docs/architecture.md)（分层、四条数据流、关键类表）
 4. 按任务选读：[docs/refresh-policy.md](docs/refresh-policy.md) / [docs/ui-spec.md](docs/ui-spec.md) /
    [docs/protocol.md](docs/protocol.md) / [docs/testing.md](docs/testing.md) / [docs/operations.md](docs/operations.md)
 5. `PLAN.md` 里与你改动相关的章节（§5 协议 / §7 刷新 / §8 数据模型 / §9 显示 / §11 计算 / §15 断言 / §16 工程）
@@ -87,7 +87,7 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
     release / releaseLike 均为 `false`。
 11. **无前台服务**：刷新靠 alarm + WorkManager，通知用 `NotificationManager` + `setOngoing(true)`。
 12. **时钟只用注入**：生产代码除 `core/AppClock.kt` 外不得出现 `Instant.now()`。
-13. **N 系列不变量**（PLAN §15.2 N1–N13）：「默认跳过 / 不修改 / 拒绝删除 / 保留原样」的规则，
+13. **N 系列不变量**（PLAN §15.2 N1–N17）：「默认跳过 / 不修改 / 拒绝删除 / 保留原样」的规则，
     必须有执行前后的状态断言；断言不落在退出码或文案上。
 
 ## 6. 敏感信息规则

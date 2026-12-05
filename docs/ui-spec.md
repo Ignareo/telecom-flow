@@ -21,6 +21,8 @@
 | 偏差（带符号） | 一位小数 + 符号 + `%`（`signedPctText`，`Locale.ROOT`） | `+8.5%` / `+0.0%` / `-2.0%` |
 | 短信剩余 | 整数 + `条`；接口无短信节点（`null`）→ `运营商未提供`，不写 0 | `100 条` / `运营商未提供` |
 | 时间陈旧度 | `<1 分钟`→`刚刚更新`；`<60`→`N 分钟前`；否则 `N 小时前`；`null`→`尚无数据` | `3 分钟前` |
+| 带符号流量 | 正 `+`、负 `-`、0 不带符号；内部复用 `<流量>` 口径 | `+1.2 GB` / `-280 MB` / `0 GB` |
+| 覆盖 / 已过时长 | `<1 小时`→`不足 1 小时`；`<24`→`N 小时`；否则 `N 天` / `N 天 M 小时`（M=0 省略）；`null`→`—` | `3 天 13 小时` / `不足 1 小时` |
 
 函数一览（都在 `ui/Format.kt`）：
 
@@ -33,6 +35,9 @@ Double?.signedPctText(): String // "+8.5%" / "-2.0%"（偏差专用）
 Int?.smsText(): String          // "100条" / "运营商未提供"
 FlowItem.detailLine(): String   // "已用 7.23GB ／ 剩余 77.30GB/84.53GB"
 Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前" / "尚无数据"
+Long?.signedFlowText(): String  // "+1.2 GB" / "-280 MB" / "0 GB" / "—"（本机 vs 账单差值）
+Long?.coverageText(hours): String // "不足 1 小时" / "N 小时" / "N 天 M 小时" / "—"
+Long?.elapsedText(hours): String  // 与 coverageText 同规则（「本月已过 X」）
 ```
 
 禁止事项：
@@ -55,11 +60,24 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
    界面标注「自今日首次刷新起 · 接口仅提供月累计」；无当天快照 / 缺口 / 负差 → `—`，不写 0。
 3. **不画进度条**（用户明确要求）：首屏无横向轨道 / 环形进度。`timeProgress` / `exhaustProgress`
    保留为计算层 API，当前无 UI 消费点。
-4. **每日用量折线图**：近 7 日 / 本月可切换；点位来自 `SnapshotRules.dailyUsageKb(snapshots, days)`，
-   断档日不产出点（图上留缺口，不填 0）。**不满 7 日也画折线**：只要有 1 个点就渲染，不足 2 点才显示引导文案。
-   近 7 日按点位等分定位，本月按 `dayOfMonth / daysInMonth` 比例定位（1 日在左端、月末在右端），
-   刻度与折线共用同一 x 公式。脚注：`SnapshotRules.dailyAverageKb()` 的「7 日均 / 账期第 N 天 · 日均」+「今天」。
+4. **每日用量折线图（v2.4：Y 轴刻度 + 当月 7 格可视区 + 滑动 + 点选）**：
+   左侧 **Y 轴列**（宽度按最宽标签自适应、上限 40dp；不随绘图区横向滚动）：1.5dp 竖轴线 + 3 档刻度 `0 / max/2 / max`
+   （`max` = 整月点位最大值向上取整到好读值，如 6.49GB → 7GB；标签右对齐、只显示**数字**：
+   `Format.axisLabel()` → `7` / `3.2` / `0`，不出现 `G` / `GB` / `M` 单位；标签与轴线间距 4dp）；3 条低对比网格线画在绘图 Canvas 内（y 固定、随 x 滚动）。
+   绘图区横轴 = 当月 1 日 → 今天，**一天一格**，
+   可视区固定 7 格（第 6 格之后留 1 格空）；默认滚动到**今天落在第 6 格**（天数 ≤ 6 时左对齐不滚动）。
+   手指横向拖动看更早的天（只用横向 drag，不影响首页纵向滚动）；纵轴值域按**整月点位最大值**固定，滑动不重算。
+   **日期标签画在基线下方**：基线到标签 7dp、标签底距控件底 4dp；每天一个 `M/d` 标签，今天加粗主色。
+   图表总高 132dp（绘图 104dp + 标签区 28dp），标签不被裁切。
+   **点选**：点图表任意位置取**已算坐标的最近点**（半格内），高亮放大圆点 + 竖向虚线，上方气泡**只显示数值**；
+   再点同一点或点空白取消，选中态在重组间保持（`rememberSaveable` 存 epochDay）。
+   点选/滑动几何与命中判定全部在 `TrendSeries` 纯函数（`monthChartWindow` / `nearestPoint`），UI 不自己反推。
+   底部只保留「今天 Y」（「7 日均 / 本月切换」已删除；`ChartRange` 枚举仅保留给数据窗口测试）。
    纯 Canvas 自绘，无新增依赖；趋势判定文案仍取 `PlanCalculator.trendText()`。
+   **数据源（v2.2）**：点位 = `LocalDailyUsage.merge(billDaily, localDaily)` —— 同一天两者都有取账单差分，
+   账单缺该日时取本机 `querySummaryForDevice` 日值，都缺不画点（不补 0）；一天最多一个点。
+   本机历史只能回填到**本次开机之后**（更早不可读），来源交界与断档日**不连线**（浅色段为本机读数）；
+   覆盖天数在设置页「数据源」区照实显示，不承诺整月历史。
 5. **告警行**（原型 `.alert`）：一行 `PlanCalculator.alertText()`，珊瑚左边条 + 7% 淡底 + 右圆角，
    不单独占卡；本月内预计用尽时追加「比月底早 N 天」，跨月 / 无法定位时回落 `forecastText()`。
 6. **顶部栏**（原型 `.appbar`）：左「N 月账期 · 通用流量」，右主题切换 + 刷新**图标按钮**（唯一手动刷新入口）；
@@ -93,6 +111,34 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 | 数据可能已过期 | `fetchedAt != null && now > fetchedAt + 2 × baseInterval` | 无按钮，只报事实 |
 
 「通知已关闭」与「通知权限被拒」**互斥**（前者优先）：避免同屏两句互相矛盾的话。
+
+### 2.2 「本机已用」卡片（`LocalUsageCard`）
+
+位置：首屏读数之后、趋势卡之前。标题恒为「本机已用（双卡合并）」——本机统计按整机移动网络合并，
+无法拆卡，界面不得出现「主卡 / 副卡」措辞，也不承诺「本机读数正确」。
+
+三档状态（映射唯一实现 `LocalUsageCardStateMapper`，纯函数、可单测）：
+
+| 档 | 条件 | 界面 |
+|---|---|---|
+| 读数 | `displayable == Current` 且 `usedKb != null` 且已授权 | 主数值 `flowText()` + 采样 `agoText()` + 覆盖 `coverageText()`；覆盖不足追加「本月已过 `elapsedText()`，更早数据本机已不可读（近 …）」；差值行见下 |
+| 不可用 | 待采样 / 跨月 / 采样过期 / 设备不支持 / 读取失败 / 无窗口数据 | 一行状态文案 + 采样时刻；未授权时追加「去开启」按钮；**不出 0** |
+| 未授权 | 无 `GET_USAGE_STATS` appop 且没有可展示旧值 | 只给 Banner「本机流量统计需要『使用情况访问权限』」+「去开启」（跳 `Settings.ACTION_USAGE_ACCESS_SETTINGS`） |
+
+授权被撤销但旧值仍在（24 小时内）→ 展示旧值 + 「读数中断」；撤销超过 24 小时按「采样过期」降级。
+
+**可见性（v2.2，用户口径）**：`|本机 − 账单| ≤ 阈值`（`LocalUsageReconcile` 判 `CONSISTENT`）→ 视为相同、
+采信账单，**整卡不渲染**；`DIVERGENT` → 渲染差异卡片；账单不可用但本机有读数 → 仍渲染卡片（无差值行）；
+未授权 / 无窗口数据 / 读取失败 / 读数中断 → 只在折线图上方保留**一行轻提示**（授权缺失时带「去开启」），不占卡片。
+
+差值行（只在 `usedKb` 与账单已用都可得时出现，判定唯一实现 `LocalUsageReconcile`）：
+
+- 一致：`|delta| ≤ 阈值`（设置页 30/50/100MB，默认 50MB，不随账单量级缩放）→ 「与账单基本一致」（此时整卡不渲染）；
+- 有差异：其余 → 「差异 `signedFlowText(delta)`（`signedPctText(pct)`）」+ 可展开一句四类原因：
+  文案先写「个人热点流量已计入本机读数（与系统『数据流量』页一致），不属于差异原因」，再列四条原因：
+  免流/定向流量（本机偏高）、账单结算延迟（±≤2 小时桶边界）、双卡合并 vs 单卡账单（本机偏高）、
+  重启后保留窗口（更早流量读不到，本机偏低）；实测见 `evidence/device-traffic/build/60-hotspot-attribution.md`；
+- 不判定：任一为 `null` → 不出差值行、不出档位（禁止拿 0 参与对账）。
 
 ## 3. 手动刷新的反馈
 
@@ -134,8 +180,8 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 | `NoTotal`（缺字段 / `total` 为 null） | 数据不完整，暂不预测 |
 | `Metered`（接口**明确**给 `total == 0`） | 按量计费/不限量，无预测 |
 | `Exhausted`（`commonOverKb > 0` 或 `commonBalanceKb <= 0`，正常即 `== 0`） | 本月通用流量已用尽 |
-| `MonthAlmostOver`（`remainDays < 0.5`） | 本月剩余不足半天 |
-| `TooEarly`（`elapsedDays < 2`） | 本月初，暂不预测 |
+| `MonthAlmostOver`（今天已是月末，`dayOfMonth >= daysInMonth`） | 本月剩余不足半天 |
+| `TooEarly`（近 7 个完整日里**可用完整日 < 2**） | 本月初，暂不预测 |
 | `Value(exhaustDate != null)` | 按当前速度，预计 M 月 D 日左右用尽 |
 | `Value(exhaustDate == null)` | 按当前速度，月底剩余约 x（`flowText()`） |
 
@@ -159,6 +205,12 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 | 精确刷新（可用性实时描述） | 开关 | desc = 「精确闹钟可用，到点即触发」/「精确闹钟不可用：已回落 `setAndAllowWhileIdle`」 |
 | 精确闹钟授权（只跳系统页，不静默申请） | 描边小按钮「去授权」 | `SettingsIntents.exactAlarm` |
 | 电池优化白名单（加入后刷新更接近设定间隔） | 描边小按钮「去设置」 | 只跳系统列表页 |
+| 小组件 · 卡片透明度（越高越实，过低时浅色壁纸上文字可读性下降） | 滑杆 0–100 + 实时百分比 | 拖动中只更新本地值与百分比，`onValueChangeFinished` 落盘；写入 `setWidgetOpacity` |
+| 小组件 · 显示今日用量（副列显示今天已用，自今日首次刷新起） | 开关 | 写入 `setWidgetShowToday` |
+| 小组件 · 显示刷新按钮（关闭后整卡点击都是打开 App） | 开关 | 写入 `setWidgetShowRefresh` |
+| 数据源 · 本机流量统计（已授予用于对账 / 未授予不显示本机读数） | 已授予时只显示状态文字；未授予时描边小按钮「去开启」 | `SettingsIntents.usageAccessSettings`（只跳系统页，不自授） |
+| 数据源 · 诊断行 | 只读文本 | 最近采样 `agoText()` / 窗口起点 / 覆盖时长 `coverageText()` / 读取状态（正常 / 未授权 / 窗口无数据 / 不支持 / 失败）/ 本机已用 `flowText()`；无存值显示「尚无本机读数」 |
+| 数据源 · 视为一致的阈值（本机与账单相差不超过该值视为一致，首页不展示本机卡片） | 三段式 seg：30 / 50 / 100 MB，默认 50MB | 写入 `AppGraph.setReconcileEqualKb`（`ScheduleState.reconcileEqualKb`，DataStore Flow → 首页即时重组） |
 | 登录凭据（失效时重新导入 token） | 描边小按钮「重新导入」 | 跳导入页；`needsReimport` 时 desc 换为失效说明 |
 | 运行状态（默认折叠） | chevron | 展开：下次 alarm / 最近出网 / 最近成功 / 失败计数 / 退避至（`MM-dd HH:mm:ss`，标签弱化、数值加粗） |
 
@@ -202,16 +254,26 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 - Glance 单 provider，默认落位 2×1（`targetCellWidth/Height = 2/1`，`minWidth 110dp` / `minHeight 40dp`），
   横向可拉到 4×1（`resizeMode = horizontal|vertical`）；**不为 4×1 另建 provider**。
 - `updatePeriodMillis="0"`：系统不周期调度，刷新只由 Worker 成功路径 `updateAll()` 与刷新键触发。
-- 只读 `FlowStore`：断网保留上次值；组件自己**不出网**、不读 `ScheduleState`。
-- **两个热区必须平级**：
+- 只读 `FlowStore` + `SnapshotStore` + `ScheduleState.widget*` 外观镜像：断网保留上次值；组件自己**不出网**、
+  不读调度时间戳 / 闸门字段（v2.0 起 `widget*` 镜像与快照只读放行，见 PLAN §9）。
+- 渲染输入先过纯函数 `resolveWidgetModel()`（`widget/WidgetModel.kt`）：Glance 层只画模型，
+  文案仍走 `ui/Format.kt`（口径唯一实现不变）。
+- **热区平级**（历史坑：外层容器挂 `clickable` 会让子热区被父级 action 吃掉）：
 
 | 热区 | 实现 | 行为 |
 |---|---|---|
-| 左侧信息区（`defaultWeight`） | `actionStartActivity<MainActivity>()` | 打开 App 首页 |
-| 右上刷新图标 | `actionRunCallback<WidgetRefreshCallback>()` | 静默 `MANUAL`，不打开 App、不闪屏 |
+| 左列信息区（`defaultWeight`） | `actionStartActivity<MainActivity>()` | 打开 App 首页 |
+| 今日列（`widgetShowToday=true` 时） | `actionStartActivity<MainActivity>()` | 打开 App 首页 |
+| 右上刷新图标（`widgetShowRefresh=true` 时） | `actionRunCallback<WidgetRefreshCallback>()` | 静默 `MANUAL`，不打开 App、不闪屏 |
 
-> 历史坑：外层容器挂 `clickable` 会让子热区被父级 action 吃掉（点刷新键变成打开 App）。
-> 现在外层不挂 clickable，左列只占权重宽度，不用 `fillMaxSize`。
+- **外观**（v2.0）：
+  - 卡片底 `#101418` + alpha（`widgetOpacityPct / 100`，默认 85）；文字与图标恒全不透明。
+  - 双列：左「剩余」标签 + 主值 22sp Bold 白 + 更新时间；右「今日已用」标签 + 值 22sp Bold 琥珀
+    `#F9A825`（与首页语义色同源）。标签 10sp `#88909A`。
+  - 今日值 = `SnapshotRules.todayUsedKb()`；无当天快照 / 缺失 / 负差 → `—`，禁止 0 兜底。
+  - `widgetShowToday=false` → 退回单值布局（主值 + 更新时间，无标签）；
+    `widgetShowRefresh=false` → 不渲染图标。
+  - 设置变更（`AppGraph.setWidget*`）落盘后立即 `WidgetUpdater.updateAll()`，不等下个刷新周期。
 
 ## 8. 导入页（`ui/ImportScreen.kt`）
 
@@ -235,6 +297,9 @@ Instant?.agoText(now): String   // "刚刚更新" / "3 分钟前" / "2 小时前
 | 分支② 规则推导零 | 文案明确「超出」 | 该条 `balanceKb = 0L` 且 `totalKb = usedKb` | 仅此分支允许 |
 
 三者**不得互相代用**。UI 与公式都只在输入齐全时计算；禁止出现 `NaN` / `Infinity`。
+
+本机用量同样遵守该三态：`usedKb == null` ⇔ 读不到 / 不可信（显示 `—`）；`0 GB` 只在
+`status ∈ {OK, EMPTY_WINDOW}` 且窗口被开机完整覆盖时出现；「授权被撤销」与「窗口无数据」都不得写成 0。
 
 ## 10. 主题与图标
 

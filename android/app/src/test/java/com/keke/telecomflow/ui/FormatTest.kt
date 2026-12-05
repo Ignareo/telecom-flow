@@ -186,7 +186,7 @@ class FormatTest {
     // ---- 陈旧度 ----
     @Test
     fun maskPhone_keepsHeadAndTail() {
-        assertEquals("181 ···· 6236", "18188886236".maskPhone())
+        assertEquals("138 ···· 0000", "13800000000".maskPhone())
         assertEquals("12345", "12345".maskPhone())          // 不足 7 位原样
         assertEquals("—", "—".maskPhone())                  // 占位符原样
     }
@@ -206,5 +206,108 @@ class FormatTest {
         assertEquals("刚刚更新", now.minusSeconds(30).agoText(now))
         assertEquals("5 分钟前", now.minusSeconds(300).agoText(now))
         assertEquals("2 小时前", now.minusSeconds(2 * 3600).agoText(now))
+    }
+
+    // ---- 本机用量（PLAN §9：新增 3 个纯函数，首页卡片与设置页共用） ----
+
+    @Test
+    fun signedFlowText_nullIsDash() {
+        assertEquals("—", (null as Long?).signedFlowText())
+    }
+
+    @Test
+    fun signedFlowText_zeroHasNoSign() {
+        assertEquals("0 GB", 0L.signedFlowText())
+    }
+
+    @Test
+    fun signedFlowText_positiveKeepsPlus() {
+        assertEquals("+1 MB", 1_234L.signedFlowText())
+        assertEquals("+1 GB", (1024L * 1024L).signedFlowText())
+    }
+
+    @Test
+    fun signedFlowText_negativeKeepsMinus() {
+        assertEquals("-1 MB", (-1_234L).signedFlowText())
+        assertEquals("-1 GB", (-(1024L * 1024L)).signedFlowText())
+        assertEquals("-280 MB", (-(280L * 1024L)).signedFlowText())
+    }
+
+    @Test
+    fun coverageText_nullIsDash() {
+        assertEquals("—", coverageText(null))
+    }
+
+    @Test
+    fun coverageText_underOneHour() {
+        assertEquals("不足 1 小时", coverageText(0L))
+    }
+
+    @Test
+    fun coverageText_hoursUnderOneDay() {
+        assertEquals("1 小时", coverageText(1L))
+        assertEquals("23 小时", coverageText(23L))
+    }
+
+    @Test
+    fun coverageText_daysWithOptionalHours() {
+        assertEquals("1 天", coverageText(24L))
+        assertEquals("1 天 1 小时", coverageText(25L))
+        assertEquals("2 天", coverageText(48L))
+        assertEquals("3 天 13 小时", coverageText(85L))
+    }
+
+    @Test
+    fun coverageText_negativeIsClampedToZero() {
+        assertEquals("不足 1 小时", coverageText(-5L))
+    }
+
+    @Test
+    fun elapsedText_matchesCoverageText() {
+        assertEquals("—", elapsedText(null))
+        assertEquals("不足 1 小时", elapsedText(0L))
+        assertEquals("23 小时", elapsedText(23L))
+        assertEquals("1 天", elapsedText(24L))
+        assertEquals("1 天 1 小时", elapsedText(25L))
+        assertEquals("2 天", elapsedText(48L))
+        assertEquals("不足 1 小时", elapsedText(-1L))
+    }
+
+    // ---- 设置页阈值标签（30/50/100MB，唯一格式化出口） ----
+
+    @Test
+    fun thresholdText_isWholeMb() {
+        assertEquals("30 MB", (30L * 1024L).thresholdText())
+        assertEquals("50 MB", (50L * 1024L).thresholdText())
+        assertEquals("100 MB", (100L * 1024L).thresholdText())
+    }
+
+    @Test
+    fun thresholdText_nullIsDash() {
+        assertEquals("—", (null as Long?).thresholdText())
+    }
+
+    // ---- Y 轴刻度：只显示数字（7 / 3.2 / 0，无 G/GB/M 单位） ----
+
+    @Test
+    fun axisLabel_zeroIsPlainZero() {
+        assertEquals("0", 0L.axisLabel())
+        assertEquals("—", (null as Long?).axisLabel())
+    }
+
+    @Test
+    fun axisLabel_halfGb_keepsOneDecimal() {
+        assertEquals("0.5", (512L * 1024L).axisLabel())
+    }
+
+    @Test
+    fun axisLabel_threePointTwoGb_trimsTo3_2() {
+        assertEquals("3.2", (3_355_443L).axisLabel())
+    }
+
+    @Test
+    fun axisLabel_integerGb_hasNoDecimal() {
+        assertEquals("7", (7L * 1024L * 1024L).axisLabel())
+        assertEquals("100", (100L * 1024L * 1024L).axisLabel())
     }
 }

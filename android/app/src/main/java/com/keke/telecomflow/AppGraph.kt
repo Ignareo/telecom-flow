@@ -9,6 +9,8 @@ import com.keke.telecomflow.core.NetworkState
 import com.keke.telecomflow.core.SystemAppClock
 import com.keke.telecomflow.data.AuthStore
 import com.keke.telecomflow.data.FlowStore
+import com.keke.telecomflow.data.LocalDailyUsageStore
+import com.keke.telecomflow.data.LocalUsageStore
 import com.keke.telecomflow.data.ScheduleStateStore
 import com.keke.telecomflow.data.SnapshotStore
 import com.keke.telecomflow.data.authDataStore
@@ -17,6 +19,8 @@ import com.keke.telecomflow.data.flowDataStore
 import com.keke.telecomflow.data.scheduleDataStore
 import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.model.FlowSummary
+import com.keke.telecomflow.local.LocalUsageSampler
+import com.keke.telecomflow.local.NsmLocalUsageSampler
 import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.OkHttpTelecomApi
 import com.keke.telecomflow.widget.WidgetUpdater
@@ -54,6 +58,15 @@ class AppGraph(context: Context) {
     val snapshotStore: SnapshotStore = SnapshotStore(appContext.dailyDataStore)
     /** 小组件刷新出口（M3）：只读 FlowSummary 缓存。 */
     val widgetUpdater: WidgetUpdater = WidgetUpdater(appContext)
+
+    /** 本机用量采样（PLAN §8）：纯本地 nsm 读，零出网；`now` 由 [clock] 注入。 */
+    val localUsageSampler: LocalUsageSampler = NsmLocalUsageSampler(appContext, clock)
+
+    /** 本机用量落盘：复用 `dailyDataStore`（键 `local_usage_v1`），不新增第 5 个 preferences_pb。 */
+    val localUsageStore: LocalUsageStore = LocalUsageStore(appContext.dailyDataStore)
+
+    /** 本机每日用量（折线图回填）：键 `local_usage_daily_v1`，同样复用 `dailyDataStore`，不写 snapshotStore。 */
+    val localDailyUsageStore: LocalDailyUsageStore = LocalDailyUsageStore(appContext.dailyDataStore)
 
     /** debug 原始响应旁路（PLAN §8 / §16.1 / §16.3 / N6）：release/releaseLike 关闭，不参与渲染。 */
     val rawCache: RawCache = RawCache(File(appContext.cacheDir, "last_raw.json"), BuildConfig.RAW_CACHE_ENABLED)
@@ -96,6 +109,18 @@ class AppGraph(context: Context) {
             rescheduleAlarm = { alarmScheduler.scheduleQuietly() },
             online = { networkState.isOnline() },
             clock = clock,
+            recordLocalUsage = { now ->
+                // 采样失败（含未授权 / 超时）一律吞掉：本机读数不属于 RunReport 的成功语义（N15）
+                val snapshot = runCatching { localUsageSampler.sample(now) }.getOrNull()
+                if (snapshot != null) {
+                    localUsageStore.record(snapshot)
+                }
+                // 折线图回填：逐日聚合单独落键；空 map（无覆盖 / 失败）不覆盖已存历史
+                val daily = runCatching { localUsageSampler.sampleDaily(now) }.getOrDefault(emptyMap())
+                if (daily.isNotEmpty()) {
+                    localDailyUsageStore.record(daily, now)
+                }
+            },
         )
     }
 
@@ -152,8 +177,33 @@ class AppGraph(context: Context) {
         }
     }
 
+    /** 对账「视为一致」阈值（30/50/100MB）：只落 ScheduleState，首页与设置页随 Flow 重组。 */
+    suspend fun setReconcileEqualKb(kb: Long) {
+        scheduleStore.update { it.copy(reconcileEqualKb = kb.coerceAtLeast(0L)) }
+    }
+
     suspend fun setExactAlarm(enabled: Boolean) {
         scheduleStore.update { it.copy(exactAlarmEnabled = enabled) }
         alarmScheduler.scheduleQuietly()
+    }
+
+    // ---- 小组件外观设置（PLAN §9 v2.0）：落 ScheduleState 镜像后立即重绘组件，调度与 alarm 不受影响 ----
+
+    /** 卡片底色不透明度（0–100）；只作用于底色，文字与图标恒全不透明。 */
+    suspend fun setWidgetOpacity(pct: Int) {
+        scheduleStore.update { it.copy(widgetOpacityPct = pct.coerceIn(0, 100)) }
+        widgetUpdater.updateAll()
+    }
+
+    /** 双列布局的「今日已用」列开关；关 → 组件退回单值布局。 */
+    suspend fun setWidgetShowToday(enabled: Boolean) {
+        scheduleStore.update { it.copy(widgetShowToday = enabled) }
+        widgetUpdater.updateAll()
+    }
+
+    /** 右上刷新图标开关；关 → 信息区即组件全部可点区域。 */
+    suspend fun setWidgetShowRefresh(enabled: Boolean) {
+        scheduleStore.update { it.copy(widgetShowRefresh = enabled) }
+        widgetUpdater.updateAll()
     }
 }

@@ -1,6 +1,7 @@
 package com.keke.telecomflow.plan
 
 import com.keke.telecomflow.core.CN_ZONE
+import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.ui.flowText
 import com.keke.telecomflow.ui.pctText
@@ -69,7 +70,6 @@ object PlanCalculator {
     /** 偏差分档阈值（PLAN §11.2）：≤0 充裕；≤0.15 略快；>0.15 偏快。 */
     const val SLIGHTLY_FAST_THRESHOLD: Double = 0.15
 
-    const val MIN_ELAPSED_DAYS_FOR_FORECAST: Double = 2.0
     const val MIN_REMAIN_DAYS: Double = 0.5
 
     fun daysInMonth(now: Instant, zone: ZoneId = CN_ZONE): Int =
@@ -104,9 +104,37 @@ object PlanCalculator {
         return balance.toDouble() / remain
     }
 
+    /**
+     * 近 [maxDays] 个「完整日」（严格早于 `today`）的日均 KB；缺口日子跳过，不做插值。
+     * 可用完整日少于 [Consts.FORECAST_MIN_FULL_DAYS] → `null`（调用方判 TooEarly）。
+     *
+     * 为什么是完整日：`elapsedDays` 含今天已过的小数小时，会把睡眠/未使用时段算进分母，
+     * 速度被摊薄、预测偏乐观（用户实测：早上 8 点前没用流量，按小数天算会失真）。
+     */
+    fun rollingDailyKb(
+        daily: Map<LocalDate, Long>,
+        today: LocalDate,
+        maxDays: Int = Consts.FORECAST_ROLLING_DAYS,
+    ): Long? {
+        val fullDays = daily.entries
+            .filter { it.key.isBefore(today) }                       // 完整日：不含今天
+            .filter { it.key.year == today.year && it.key.month == today.month }   // 跨月：上月尾巴不进入窗口
+            .sortedByDescending { it.key }
+            .take(maxDays)
+        if (fullDays.size < Consts.FORECAST_MIN_FULL_DAYS) return null
+        return fullDays.sumOf { it.value } / fullDays.size
+    }
+
+    /**
+     * 月底剩余预测：速度 = [rollingDailyKb]（完整日近 7 日），只把速度乘到「今天之后的整天」，
+     * 今天的已用已在 `used` 里、不重复计入。
+     *
+     * 判序（不可重排）：NoTotal → Metered（total==0）→ Exhausted → MonthAlmostOver（今天已是月末）
+     * → TooEarly（完整日不足）→ Value。
+     */
     fun forecastState(
         summary: FlowSummary,
-        elapsedDays: Double,
+        dailyUsedKb: Map<LocalDate, Long>,
         daysInMonth: Int,
         now: Instant,
         zone: ZoneId = CN_ZONE,
@@ -120,15 +148,16 @@ object PlanCalculator {
         // 已用尽优先于所有日期类预测（F11）：已超量，或剩余为 0/负 → 不能说「预计明天用尽」
         if (summary.commonOverKb != null && summary.commonOverKb > 0L) return ForecastState.Exhausted
         if (balance <= 0L) return ForecastState.Exhausted
-        val remain = remainDays(elapsedDays, daysInMonth)
-        if (remain < MIN_REMAIN_DAYS) return ForecastState.MonthAlmostOver
-        if (elapsedDays < MIN_ELAPSED_DAYS_FOR_FORECAST) return ForecastState.TooEarly
 
-        val ratePerDay = used.toDouble() / max(elapsedDays, MIN_REMAIN_DAYS)
-        val projectedUsed = used + ratePerDay * max(remain, 0.0)
-        val projectedBalance = balance - ratePerDay * max(remain, 0.0)
-        val exhaustDate = if (projectedBalance < 0.0) {
-            now.atZone(zone).toLocalDate().plusDays(max(1L, (balance / ratePerDay).toLong()))
+        val today = now.atZone(zone).toLocalDate()
+        if (today.dayOfMonth >= daysInMonth) return ForecastState.MonthAlmostOver
+        val ratePerDay = rollingDailyKb(dailyUsedKb, today) ?: return ForecastState.TooEarly
+
+        val afterTodayDays = (daysInMonth - today.dayOfMonth).coerceAtLeast(0)
+        val projectedUsed = used + ratePerDay.toDouble() * afterTodayDays
+        val projectedBalance = balance - ratePerDay.toDouble() * afterTodayDays
+        val exhaustDate = if (projectedBalance < 0.0 && ratePerDay > 0L) {
+            today.plusDays(max(1L, (balance / ratePerDay.toDouble()).toLong()))
         } else {
             null
         }

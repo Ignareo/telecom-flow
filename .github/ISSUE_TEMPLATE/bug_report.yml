@@ -1,0 +1,119 @@
+name: 问题反馈
+description: 报告使用中遇到的问题（安装、刷新、显示、通知、小组件）。安全漏洞请走 SECURITY.md 的私密渠道。
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请确认：
+        1. **不要贴 token、手机号、服务密码、短信验证码**；手机号写成 `<PHONE>`，token 写成 `<TOKEN>`。
+        2. 涉及安全漏洞（凭据泄露、可绕过校验等）请**不要**开公开 issue，按 [SECURITY.md](../blob/main/SECURITY.md) 走私密渠道。
+        3. 截图前裁掉状态栏里的他人通知、实时网速/VPN 图标与桌面浮窗。
+
+  - type: input
+    id: device
+    attributes:
+      label: 机型
+      description: 例如 vivo V2609A；不要贴设备序列号。
+      placeholder: "vivo V2609A"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 系统版本
+      description: 设置 → 关于手机 → Android 版本 / API 级别。
+      placeholder: "Android 17（API 37）"
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App 版本
+      description: 设置页底部或 APK 文件名里的 versionName / versionCode。
+      placeholder: "1.1.0 (4)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: carrier
+    attributes:
+      label: 是否中国电信的号码
+      description: 本 App 只支持中国电信的接口；其他运营商的字段对不上属预期。
+      options:
+        - 是，中国电信
+        - 是，中国电信（政企账户）
+        - 否（其他运营商）
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 卡在哪一步
+      description: 选最接近的一步，细节写在下面的「实际行为」里。
+      options:
+        - 安装（装不上 / 提示包冲突）
+        - 电脑端登录（tools/get_token.py）
+        - 粘贴导入 token
+        - 网络请求失败（超时 / 报错）
+        - 解析异常（字段缺失 / 数据显示为空）
+        - 首页显示不对（数值 / 单位 / 预测）
+        - 常驻通知
+        - 桌面小组件
+        - 后台定时刷新不触发
+        - 本机已用流量 / 对账
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      placeholder: "例如：剩余流量应与电信 App 里的读数一致"
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 发生了什么、多久一次、能否稳定复现。贴日志请先脱敏。
+      placeholder: "例如：首页显示 —，通知栏没有任何文案，重装后依旧"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 卸载旧包后安装 TelecomFlow-v1.1.0-release.apk
+        2. 粘贴导入 token
+        3. 点首页刷新按钮
+        4. 观察 5 分钟后仍无数据
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（已脱敏）
+      description: |
+        只贴与本问题有关的几行。**贴之前删掉**：token、手机号、服务密码、验证码、设备序列号、带他人信息的截图。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 我已确认内容里没有 token、手机号、服务密码、验证码与设备序列号
+          required: true
+        - label: 我不是在报安全漏洞（安全漏洞按 SECURITY.md 走私密渠道）
+          required: true

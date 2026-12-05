@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -488,6 +489,58 @@ class CoordinatorFlowTest {
         assertEquals(2, h.store.loadCalls)
     }
 
+    // ---- X1–X4：本机用量采样（写序第 ④ 步；失败不改 RunReport，Skip / 失败路径不采样） ----
+
+    @Test
+    fun x1_localSamplerThrows_stillSuccess_flowWritten_noLocalWrite() = runBlocking {
+        val h = harness(recordLocalUsage = { throw IllegalStateException("nsm boom") })
+
+        assertEquals("采样失败不得把网络成功改成失败（N15）", RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertNotNull("flow 已写", h.writtenSummary)
+        assertEquals(1, h.localSamples)
+        assertEquals("采样抛异常时不得产生本机写入", 0, h.localWrites)
+        assertTrue(h.events.none { it == "local.write" })
+    }
+
+    @Test
+    fun x2_localSample_runsAfterSnapshotBeforeNotify_andGetsInjectedNow() = runBlocking {
+        val h = harness(outcome = successOutcomeWithTotal(), recordLocalUsage = { })
+        assertEquals(RunReport.Success, h.coordinator.runOnce(Trigger.SCHEDULED))
+
+        assertEquals("采样已写", 1, h.localWrites)
+        assertEquals("sampledAt 必须是注入的 now", baseNow, h.lastLocalNow)
+        val flowIndex = h.events.indexOf("flow.write")
+        val snapshotIndex = h.events.indexOf("snapshot.write")
+        val localIndex = h.events.indexOf("local.write")
+        val notifyIndex = h.events.indexOf("notify.update")
+        assertTrue("写序：flow → snapshot → local → notify", flowIndex in 0 until snapshotIndex)
+        assertTrue(snapshotIndex < localIndex)
+        assertTrue(localIndex < notifyIndex)
+    }
+
+    @Test
+    fun x3_debouncedSkip_neverSamples_scheduleUntouched() = runBlocking {
+        val initial = ScheduleState(
+            lastAttemptAt = baseNow.minus(Duration.ofSeconds(10)),
+            lastSuccessAt = baseNow.minus(Duration.ofHours(1)),
+        )
+        val h = harness(initial = initial, recordLocalUsage = { })
+
+        assertEquals(RunReport.Skipped(Reason.DEBOUNCED), h.coordinator.runOnce(Trigger.SCHEDULED))
+        assertEquals("Skip 路径不得采样", 0, h.localSamples)
+        assertEquals(0, h.localWrites)
+        assertSkipWroteNothing(h, initial)
+    }
+
+    @Test
+    fun x4_httpError_neverSamples_andNoLocalWrite() = runBlocking {
+        val h = harness(outcome = ApiOutcome.HttpError(500, "HTTP 500"), recordLocalUsage = { })
+
+        assertTrue(h.coordinator.runOnce(Trigger.SCHEDULED) is RunReport.Failed)
+        assertEquals("失败路径不得采样", 0, h.localSamples)
+        assertEquals(0, h.localWrites)
+    }
+
     // ---- 支架 ----
 
     private class Harness(
@@ -501,6 +554,9 @@ class CoordinatorFlowTest {
         var writtenSummary: FlowSummary? = null,
         var recordedSnapshot: com.keke.telecomflow.data.model.DailySnapshot? = null,
         var widgetUpdates: Int = 0,
+        var localSamples: Int = 0,
+        var localWrites: Int = 0,
+        var lastLocalNow: Instant? = null,
     ) {
         /** F7：每轮 runOnce 的重排次数，Run / Skip / 异常都必须恰好 1 次。 */
         fun alarmSchedules(): Int = events.count { it == "alarm.schedule" }
@@ -617,6 +673,7 @@ class CoordinatorFlowTest {
         queryFailure: Throwable? = null,
         recordSnapshot: (suspend (com.keke.telecomflow.data.model.DailySnapshot) -> Unit)? = null,
         updateWidgets: (suspend () -> Unit)? = null,
+        recordLocalUsage: (suspend (Instant) -> Unit)? = null,
     ): Harness {
         val active = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = active
@@ -656,6 +713,16 @@ class CoordinatorFlowTest {
             rescheduleAlarm = { events += "alarm.schedule" },
             online = { online },
             clock = FakeClock(now),
+            recordLocalUsage = recordLocalUsage?.let { callback ->
+                { now ->
+                    events += "local.sample"
+                    harness.localSamples += 1
+                    harness.lastLocalNow = now
+                    callback(now)
+                    harness.localWrites += 1
+                    events += "local.write"
+                }
+            },
         )
         harness = Harness(coordinator, store, enqueuer, notifier, events)
         return harness

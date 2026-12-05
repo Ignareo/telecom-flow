@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  用途：GitHub 仓库 Settings → Social preview 用的分享卡片（1280×640）。
+        与 tools/banner/banner.html 同一套配色 / 字体 / 视觉语言，改成方版：左侧文案 + 右侧一台手机。
+        README 不引用这张图；它只用于 GitHub 侧栏的社交分享预览。
+
+  生成：
+    bash ~/.dsh/skills/github-readme/scripts/render_banner.sh tools/banner/social.html docs/media/social-preview.png 1280 640
+
+  改文案：改下面标了「替换：」的三处（项目名 / 定位句 / 指标行）。
+-->
+<head>
+<meta charset="utf-8">
+<title>social preview · telecom-flow</title>
+<style>
+:root{
+  --accent:#48E5A0;
+  --cool:#7FB2A6;
+  --bg:#0E1A17;
+  --fg:#E6F0EB;
+  --muted:#8CA69A;
+  --grid:rgba(160,200,186,.045);
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden}
+body{
+  background:var(--bg);
+  color:var(--fg);
+  font-family:"PingFang SC","Hiragino Sans GB",-apple-system,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.grid{
+  position:absolute;inset:0;
+  background-image:
+    repeating-linear-gradient(to right, transparent 0, transparent calc(4.5vmin - 1px), var(--grid) calc(4.5vmin - 1px), var(--grid) 4.5vmin),
+    repeating-linear-gradient(to bottom, transparent 0, transparent calc(4.5vmin - 1px), var(--grid) calc(4.5vmin - 1px), var(--grid) 4.5vmin);
+}
+.glow{
+  position:absolute;inset:0;
+  background:radial-gradient(50% 78% at 86% 46%, rgba(72,229,160,.12), transparent 72%);
+}
+.stage{
+  position:relative;
+  width:100vw;height:100vh;
+  display:flex;align-items:center;
+  padding:0 0 0 6vw;
+}
+.copy{flex:0 0 54%;min-width:0}
+.title{
+  margin:0;
+  font-size:clamp(2.4rem,1.2vw + 10vmin,5.2rem);
+  line-height:1.04;font-weight:800;letter-spacing:.01em;white-space:nowrap;
+}
+.latin{
+  margin:3.2vmin 0 0;
+  font-size:clamp(.85rem,.5vw + 2.6vmin,1.75rem);
+  font-weight:600;letter-spacing:.26em;text-transform:uppercase;
+  color:var(--cool);white-space:nowrap;
+}
+.tagline{
+  margin:6vmin 0 0;
+  font-size:clamp(.95rem,.7vw + 3vmin,2.05rem);
+  font-weight:400;line-height:1.5;color:#CCD6E2;white-space:nowrap;
+}
+.metrics{
+  margin:4.4vmin 0 0;
+  font-size:clamp(.9rem,.55vw + 2.4vmin,1.65rem);
+  font-weight:500;letter-spacing:.03em;color:var(--muted);white-space:nowrap;
+}
+.metrics b{color:var(--fg);font-weight:700}
+.metrics .sep{color:var(--accent);margin:0 .55em}
+.art{flex:1;display:flex;align-items:center;justify-content:flex-end;min-width:0;padding-right:6vw}
+.phone{
+  position:relative;
+  height:82vh;aspect-ratio:1260 / 2788;
+  flex:0 0 auto;
+  border-radius:1.7vw;
+  padding:.5vw;
+  border:1px solid rgba(255,255,255,.22);
+  background:linear-gradient(155deg,#2A3545 0%,#161E2A 55%,#0D131C 100%);
+  box-shadow:0 3vh 6vh rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.05);
+  overflow:hidden;
+}
+.screen{
+  height:100%;width:100%;
+  border-radius:1.4vw;
+  overflow:hidden;
+  background:#0A0F18;
+}
+.screen img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
+.corner{
+  position:absolute;left:6vw;bottom:4.4vh;
+  font-size:clamp(.72rem,.9vw,1rem);
+  letter-spacing:.05em;color:var(--muted);white-space:nowrap;
+}
+</style>
+</head>
+<body>
+  <div class="grid" aria-hidden="true"></div>
+  <div class="glow" aria-hidden="true"></div>
+
+  <div class="stage">
+    <section class="copy">
+      <!-- 替换：项目名 -->
+      <h1 class="title">电信流量助手</h1>
+      <!-- 替换：英文副标 -->
+      <p class="latin">Telecom Flow</p>
+      <!-- 替换：定位句 -->
+      <p class="tagline">剩余流量一屏看清</p>
+      <!-- 替换：指标行 -->
+      <p class="metrics"><b>三处同源</b> <span class="sep">·</span> <b>4.7 MB</b> <span class="sep">·</span> 无服务器</p>
+    </section>
+
+    <section class="art" aria-hidden="true">
+      <div class="phone">
+        <div class="screen"><img src="../../docs/media/preview-dark.png" alt=""></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 替换：角标 -->
+  <div class="corner">Android 16+ · arm64-v8a · 侧载自用</div>
+</body>
+</html>

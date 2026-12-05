@@ -97,7 +97,7 @@
 | 项 | 说明 |
 |---|---|
 | 构建工具链 | 本机**没有** `gradle` 命令。统一入口 `$ANDROID_TOOLCHAIN_HOME/gw <repo>/android <task>`，它会自己 `source env.sh`（钉好 JDK 21 / `ANDROID_HOME=$ANDROID_TOOLCHAIN_HOME/sdk` / `GRADLE_USER_HOME`） |
-| SDK | `$ANDROID_HOME/platforms` 需含 `android-37`（真实目录 `android-37.2` + 软链） |
+| SDK | `$ANDROID_HOME/platforms` 需含 `android-37.2`（compileSdk 37 + minor 2；`android-37` 只是 37.0 软链，缺 37.2 会报 minCompileSdk 37.1） |
 | 真机 | vivo `V2609A` / Android 17（SDK 37），USB 调试已开；`env.sh` 里的 `ANDROID_SERIAL` 可能是别的机器，命令里**显式 `-s <serial>`** |
 | Python | `python3` ≥ 3.9（脚本纯标准库，不用 3.10+ 语法） |
 | SDK 定位 | 一般无需 `android/local.properties`：`gw` 已导出 `ANDROID_HOME`/`ANDROID_SDK_ROOT`。只在绕过 `gw`（如 Android Studio 直开工程）时才写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（该文件已 gitignore） |

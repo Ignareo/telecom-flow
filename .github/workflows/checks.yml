@@ -1,0 +1,109 @@
+# 仓库卫生检查：**不依赖 Android SDK**，因此在托管 runner 上可跑。
+# 为什么不做 Android 构建：工程是 compileSdk 37 + compileSdkMinor = 2（SDK 37.2），
+# 托管 runner 上没有该平台，Gradle job 必然失败。Android 单测见 android-ci.yml（自托管，手动触发）。
+# 本工作流同样**未在 GitHub Actions 实跑**（本地无公网 runner 复现），属未验证项；
+# 本地等价命令见 docs/release-checklist.md「CI / 仓库卫生」一节。
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 发布必备文件存在
+        run: |
+          set -eu
+          missing=0
+          for f in LICENSE CHANGELOG.md SECURITY.md CONTRIBUTING.md docs/release-checklist.md \
+                   .gitattributes .github/ISSUE_TEMPLATE/bug_report.yml .github/workflows/android-ci.yml; do
+            if [ ! -s "$f" ]; then echo "缺失或为空：$f"; missing=1; fi
+          done
+          exit "$missing"
+
+      - name: 敏感串扫描（手机号）
+        run: |
+          set -eu
+          hits="$(git grep -nE '1[3-9][0-9]{9}' || true)"
+          if [ -z "$hits" ]; then
+            echo "无命中"
+            exit 0
+          fi
+          # 只允许两类（2026-12-05 审计，全树 18 行命中）：
+          #   13800000000 —— 测试与脚本里的占位手机号（17 行）
+          #   18912345678 —— ShiftTest 里连续数字合成的输入向量（1 行），非真实号码
+          # 出现其它 11 位号码即 FAIL
+          rest="$(printf '%s\n' "$hits" | grep -vE '13800000000|18912345678' || true)"
+          if [ -n "$rest" ]; then
+            printf '%s\n' "$rest"
+            echo "发现疑似真实手机号，请改成 <PHONE> 或 13800000000 占位"
+            exit 1
+          fi
+          echo "仅命中占位符，通过"
+
+      - name: 敏感串扫描（家目录绝对路径）
+        run: |
+          set -eu
+          # 用字符组避免扫描规则命中自己（否则本文件一旦入库就会自证失败）
+          if git grep -nE '/(Users|home)/[A-Za-z]' ; then
+            echo "文档与代码里不允许出现本机绝对路径（用 \$ANDROID_TOOLCHAIN_HOME / <repo> / 相对路径）"
+            exit 1
+          fi
+          echo "无绝对路径，通过"
+
+      - name: 忽略规则断言
+        run: |
+          set -eu
+          for p in tools/token_v2.json .env tools/.env evidence/release-prep/any.log docs/shots/any.png android/keystore.properties; do
+            if ! git check-ignore -q "$p"; then
+              echo "应当被 .gitignore 忽略却没有：$p"
+              exit 1
+            fi
+          done
+          # 发布资产必须可入库：docs/media/ 不能被 docs/shots/ 之类的规则吃掉
+          if git check-ignore -q docs/media/any.png; then
+            echo "docs/media/ 不应被忽略（README 截图目录）"
+            exit 1
+          fi
+          echo "ignore 规则 OK"
+
+      - name: 相对链接存在性
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import os, re, sys
+          files = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
+                   "docs/release-checklist.md"]
+          bad = []
+          for md in files:
+              if not os.path.exists(md):
+                  continue
+              text = open(md, encoding="utf-8").read()
+              base = os.path.dirname(md)
+              for target in re.findall(r"\]\(([^)\s]+)\)", text):
+                  if target.startswith(("http://", "https://", "mailto:", "#", "<")):
+                      continue
+                  rel = target.split("#")[0]
+                  if rel and not os.path.exists(os.path.join(base, rel)):
+                      bad.append(f"{md} -> {target}")
+          if bad:
+              print("\n".join(bad))
+              print(f"相对链接失效 {len(bad)} 条")
+              sys.exit(1)
+          print("相对链接全部可解析")
+          PY

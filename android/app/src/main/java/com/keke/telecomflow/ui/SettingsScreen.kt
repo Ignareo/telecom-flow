@@ -18,7 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,10 +37,15 @@ import androidx.compose.ui.unit.dp
 import com.keke.telecomflow.R
 import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.core.Consts
+import com.keke.telecomflow.data.model.LocalUsageSnapshot
+import com.keke.telecomflow.data.model.LocalUsageStatus
 import com.keke.telecomflow.data.model.ScheduleState
+import com.keke.telecomflow.local.LocalDailyUsage
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 /**
  * 设置页（PLAN §7.1 / §7.6 / §7.7；原型 .set-row 行式排版）：
@@ -55,10 +62,19 @@ fun SettingsScreen(
     onQuietToggle: (Boolean) -> Unit,
     onNotifyToggle: (Boolean) -> Unit,
     onExactToggle: (Boolean) -> Unit,
+    onWidgetOpacityChange: (Int) -> Unit,
+    onWidgetShowTodayToggle: (Boolean) -> Unit,
+    onWidgetShowRefreshToggle: (Boolean) -> Unit,
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
     onRequestNotificationSettings: () -> Unit,
     onReimport: () -> Unit,
+    onReconcileEqualChange: (Long) -> Unit = {},
+    usageAccessGranted: Boolean = false,
+    localUsage: LocalUsageSnapshot? = null,
+    localDaily: Map<LocalDate, Long?> = emptyMap(),
+    now: Instant = Instant.EPOCH,
+    onRequestUsageAccess: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (state == null) {
@@ -86,8 +102,9 @@ fun SettingsScreen(
         SettingRow(name = "刷新间隔", desc = "到点自动拉取，不影响手动刷新") {
             SegControl(
                 options = Consts.INTERVAL_OPTIONS_MINUTES,
-                selectedMinutes = state.baseInterval,
-                onSelect = onIntervalChange,
+                selected = state.baseInterval.toMinutes(),
+                label = { minutes -> "$minutes 分" },
+                onSelect = { minutes -> onIntervalChange(Duration.ofMinutes(minutes)) },
             )
         }
         SettingRow(name = "夜间静默", desc = "${Consts.QUIET_START_HOUR}:00 – ${Consts.QUIET_END_HOUR}:00 不刷新") {
@@ -121,6 +138,61 @@ fun SettingsScreen(
         SettingRow(name = "电池优化白名单", desc = "加入后刷新更接近设定间隔") {
             SmallTextButton("去设置", onRequestBatteryWhitelist)
         }
+
+        Text(
+            "小组件",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 18.dp, bottom = 2.dp),
+        )
+        WidgetOpacityRow(
+            opacityPct = state.widgetOpacityPct,
+            onChange = onWidgetOpacityChange,
+        )
+        SettingRow(name = "显示今日用量", desc = "副列显示今天已用（自今日首次刷新起）") {
+            Switch(checked = state.widgetShowToday, onCheckedChange = onWidgetShowTodayToggle)
+        }
+        SettingRow(name = "显示刷新按钮", desc = "关闭后整卡点击都是打开 App") {
+            Switch(checked = state.widgetShowRefresh, onCheckedChange = onWidgetShowRefreshToggle)
+        }
+
+        Text(
+            "数据源",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 18.dp, bottom = 2.dp),
+        )
+        SettingRow(
+            name = "本机流量统计",
+            desc = if (usageAccessGranted) {
+                "已授予「使用情况访问」，本机读数用于对账"
+            } else {
+                "未授予：首页不显示本机读数"
+            },
+        ) {
+            if (usageAccessGranted) {
+                Text(
+                    "已授予",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                SmallTextButton("去开启", onRequestUsageAccess)
+            }
+        }
+        SettingRow(
+            name = "视为一致的阈值",
+            desc = "本机与账单相差不超过该值视为一致，首页不展示本机卡片",
+        ) {
+            SegControl(
+                options = Consts.RECONCILE_EQUAL_OPTIONS_KB,
+                selected = state.reconcileEqualKb,
+                label = { kb -> kb.thresholdText() },
+                onSelect = onReconcileEqualChange,
+            )
+        }
+        LocalUsageDiagnostics(localUsage = localUsage, localDaily = localDaily, now = now)
+
         SettingRow(
             name = "登录凭据",
             desc = if (state.needsReimport) "token 已失效，请重新导入" else "失效时重新导入 token",
@@ -180,27 +252,28 @@ private fun SettingNote(text: String) {
  * 未选中透明底弱化字；点击当前选中项不触发回调。
  */
 @Composable
-private fun SegControl(
-    options: List<Long>,
-    selectedMinutes: Duration,
-    onSelect: (Duration) -> Unit,
+private fun <T> SegControl(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .background(Color.Transparent, RoundedCornerShape(7.dp))
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(7.dp)),
     ) {
-        options.forEach { minutes ->
-            val selected = selectedMinutes.toMinutes() == minutes
+        options.forEach { option ->
+            val isSelected = option == selected
             Text(
-                text = "$minutes 分",
+                text = label(option),
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .clip(RoundedCornerShape(7.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable(enabled = !selected) { onSelect(Duration.ofMinutes(minutes)) }
+                    .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable(enabled = !isSelected) { onSelect(option) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -219,6 +292,40 @@ private fun SmallTextButton(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
+}
+
+/**
+ * 小组件透明度行（PLAN §9 v2.0）：名称 / 实时百分比在上，滑杆独占整行。
+ * 拖动中百分比只跟随本地 `SliderState`（不落盘、不重绘组件），
+ * `onValueChangeFinished` 才提交一次，避免拖动过程每帧写 DataStore + 触发 `updateAll()`。
+ */
+@Composable
+private fun WidgetOpacityRow(opacityPct: Int, onChange: (Int) -> Unit) {
+    // material3 1.5 的 state 滑杆 API；state.value 由组件内部更新，onValueChange 只是观察者
+    val sliderState = rememberSliderState(value = opacityPct.toFloat(), steps = 0, trackRange = 0f..100f)
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("卡片透明度", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${sliderState.value.roundToInt()}%",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            "越高越实；过低时浅色壁纸上文字可读性下降",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Slider(
+            state = sliderState,
+            onValueChange = { },
+            onValueChangeFinished = { onChange(sliderState.value.roundToInt()) },
+        )
+    }
+    HorizontalDivider()
 }
 
 /** 运行状态（原型 details.fold + .diag）：默认折叠，展开为标签/数值两列对齐。 */
@@ -272,3 +379,62 @@ private val ALARM_TEXT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("
 
 private fun Instant?.text(): String =
     this?.atZone(CN_ZONE)?.format(ALARM_TEXT_FORMAT) ?: "未排程"
+
+
+/**
+ * 「数据源」诊断区（design §7.1）：唯一能看到「本机为什么是 —」的地方。
+ * 数值/时长文案全部走 `ui/Format.kt`，本处不拼单位。
+ */
+@Composable
+private fun LocalUsageDiagnostics(
+    localUsage: LocalUsageSnapshot?,
+    localDaily: Map<LocalDate, Long?>,
+    now: Instant,
+) {
+    if (localUsage == null) {
+        SettingNote("尚无本机读数：成功刷新一次后完成首次采样。")
+        return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        DiagLine("最近采样", localUsage.sampledAt.agoText(now))
+        DiagLine("窗口起点", localUsage.windowStart.text())
+        DiagLine("覆盖时长", coverageText(localUsage.coverageHours))
+        DiagLine("读取状态", localUsage.status.diagnosticText())
+        localUsage.usedKb?.let { usedKb -> DiagLine("本机已用（合并）", usedKb.flowText()) }
+        val coverage = localDailyCoverage(localDaily, localUsage, now)
+        DiagLine("本机历史", "${coverage.first} / ${coverage.second} 天（自开机起，更早无数据）")
+    }
+    HorizontalDivider()
+}
+
+private fun LocalUsageStatus.diagnosticText(): String = when (this) {
+    LocalUsageStatus.OK -> "正常"
+    LocalUsageStatus.NO_USAGE_ACCESS -> "未授权（保留上次读数）"
+    LocalUsageStatus.EMPTY_WINDOW -> "窗口内无数据"
+    LocalUsageStatus.UNSUPPORTED -> "设备不支持"
+    LocalUsageStatus.ERROR -> "读取失败（保留上次读数）"
+}
+
+
+/**
+ * 本机日历史的覆盖天数：`已覆盖 / 应覆盖`。
+ *
+ * 「应覆盖」= 摘要的 `coverageHours` 起点之后、日期窗口内的天数（本机只能回填到本次开机，
+ * 更早日期永远没有数据，不在这分母里）。
+ */
+private fun localDailyCoverage(
+    localDaily: Map<LocalDate, Long?>,
+    localUsage: LocalUsageSnapshot?,
+    now: Instant,
+): Pair<Int, Int> {
+    val covered = localDaily.count { it.value != null }
+    if (localUsage == null) return covered to covered
+    val coverageStart = now.minusSeconds(localUsage.coverageHours * 3600L)
+    val expected = LocalDailyUsage.daysOf(now).count { day ->
+        !day.atStartOfDay(CN_ZONE).toInstant().isBefore(coverageStart)
+    }
+    return covered to maxOf(covered, expected)
+}

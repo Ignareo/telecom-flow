@@ -1,6 +1,6 @@
 # testing：测试矩阵、命令与负向断言
 
-本文只讲"怎么证明它是对的"。契约条文（S1–S17 / N1–N13 全表）在 `PLAN.md` §7.5 与 §15.2，
+本文只讲"怎么证明它是对的"。契约条文（S1–S17 / N1–N17 全表）在 `PLAN.md` §7.5 与 §15.2，
 本文给**摘要 + 指针**；改刷新链或解析层前，先读对应断言原文。
 
 ## 1. 测试矩阵
@@ -133,7 +133,7 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | 重排单点 | 一次 `runOnce()` 恰好一次 `set*`；`Run` / 各 `Skip` / API 抛异常三条路径都覆盖；`RefreshWorker` 不重复重排；`RECEIVER_BUDGET_MS + RESCHEDULE_BUDGET_MS ≤ 10 000` | `worker.CoordinatorFlowTest` |
 | 快照零写 | `SnapshotUpdate.Unchanged` 不改键值（文件字节逐字节不变、缓冲原值保留）；不把"字节未变"推广成"任何路径都零磁盘写" | `data.SnapshotStoreTest` |
 
-### 5.3 负向断言 N1–N13（`PLAN.md` §15.2 全表）
+### 5.3 负向断言 N1–N17（`PLAN.md` §15.2 全表）
 
 | 编号 | 断言（要点） |
 |---|---|
@@ -150,6 +150,10 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | N11 | `SCHEDULED` 早触发 ≤5s 不判 `TOO_SOON`；重排 `nextAlarmAt - now >= 30s`；回拨不锁死；alarm 无重复条目 |
 | N12 | 启动恢复**不依赖** Activity：只走后台路径仍完成复位并写 `acknowledgedImportId` |
 | N13 | 超量优先级：`used=1000/balance=0/over=500` → 已超量；`over=0` 不得判「已超量」 |
+| N14 | 未授予「使用情况访问」或本机读数不可信时**零写**本机键，界面不出现 `0 GB` |
+| N15 | 本机采样失败不改 `RunReport.Success` 与成功路径写序；`Skip`/`X201`/`HttpError` 不采样不写 |
+| N16 | 跨月**不重用**上月本机值、不写 0、不删除旧键 |
+| N17 | 覆盖不足不宣称整月：同时给出「实际可读时长」与「本月已过时长」 |
 
 写测试时的三条硬要求：
 
@@ -176,7 +180,7 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 1. **断言落在状态上**：`Verdict` / `RunReport` 对象、DataStore 字段前后对比、目标文件是否存在、
    `auth.preferences_pb` 的 sha256。禁止用打印文案、日志或退出码当证据。
 2. **每条跳过 / 拦截 / 不写入规则至少一条负向用例**：触发条件成立，且断言目标状态**确实没变**
-   （对应 N1–N13 里最接近的一条，在测试注释里写明编号）。
+   （对应 N1–N17 里最接近的一条，在测试注释里写明编号）。
 3. **时间必须注入**：用 `AppClock` 固定时刻（`now = ...`），不得读系统时钟；
    金额用字符串 / 整数分，不用 `Double`；`null` 与 `0` 必须分别断言，不能互相代用。
 

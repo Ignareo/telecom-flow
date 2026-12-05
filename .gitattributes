@@ -1,0 +1,28 @@
+# 默认按文本处理，检出统一用 LF；下面按类别覆盖
+* text=auto eol=lf
+
+# 二进制：不做换行转换、不参与文本 diff
+*.apk   binary
+*.aab   binary
+*.ap_   binary
+*.png   binary
+*.webp  binary
+*.jpg   binary
+*.jpeg  binary
+*.jar   binary
+*.keystore binary
+*.jks   binary
+
+# Gradle wrapper 与脚本：CI 里靠 chmod +x + LF，别被 Windows 检出改成 CRLF
+android/gradlew      text eol=lf
+android/gradlew.bat  text eol=crlf
+*.sh                 text eol=lf
+
+# 源码与文档
+*.kt   text eol=lf
+*.kts  text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+LICENSE text eol=lf

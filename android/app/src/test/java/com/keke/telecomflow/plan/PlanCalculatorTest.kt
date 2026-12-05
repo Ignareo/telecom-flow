@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Locale
 
 /**
@@ -62,7 +63,7 @@ class PlanCalculatorTest {
         assertNull(status.deviation)
         assertEquals("—", PlanCalculator.usageLine(s, status))
         assertEquals("日均可用 —", PlanCalculator.allowanceLine(PlanCalculator.dailyAllowanceKb(s, elapsed, days)))
-        assertEquals("数据不完整，暂不预测", PlanCalculator.forecastText(PlanCalculator.forecastState(s, elapsed, days, now)))
+        assertEquals("数据不完整，暂不预测", PlanCalculator.forecastText(PlanCalculator.forecastState(s, emptyMap(), days, now)))
         assertEquals("不适用", PlanCalculator.statusLabel(status))
     }
 
@@ -73,7 +74,7 @@ class PlanCalculatorTest {
         assertEquals(PlanLevel.NOT_APPLICABLE, status.level)
         assertNull(status.usagePct)
         // 「接口明确给 0」与「缺失 null」的文案必须不同：0 → 按量计费；null → 数据不完整
-        assertEquals("按量计费/不限量，无预测", PlanCalculator.forecastText(PlanCalculator.forecastState(s, elapsed, days, now)))
+        assertEquals("按量计费/不限量，无预测", PlanCalculator.forecastText(PlanCalculator.forecastState(s, emptyMap(), days, now)))
         assertEquals("0 GB", 0L.gbText())          // 接口明确给 0 → 显示 0GB
         assertEquals("—", (null as Long?).gbText())   // 缺失 → 显示「—」，两者可区分
     }
@@ -87,7 +88,7 @@ class PlanCalculatorTest {
             assertFinite("usagePct", status.usagePct)
             assertFinite("deviation", status.deviation)
             assertFinite("dailyAllowanceKb", PlanCalculator.dailyAllowanceKb(s, elapsed, days))
-            val forecast = PlanCalculator.forecastState(s, elapsed, days, now)
+            val forecast = PlanCalculator.forecastState(s, emptyMap(), days, now)
             if (forecast is ForecastState.Value) {
                 assertFinite("projectedUsed", forecast.projectedUsedKb)
                 assertFinite("projectedBalance", forecast.projectedBalanceKb)
@@ -172,7 +173,7 @@ class PlanCalculatorTest {
         val s = summary(used = 10_000L, balance = 990_000L, over = 0L)
         val state = PlanCalculator.forecastState(
             s,
-            PlanCalculator.elapsedDays(firstDay),
+            emptyMap(),   // 完整日 < 2 → TooEarly
             PlanCalculator.daysInMonth(firstDay),
             firstDay,
         )
@@ -186,7 +187,7 @@ class PlanCalculatorTest {
         val s = summary(used = 500_000L, balance = 500_000L, over = 0L)
         val state = PlanCalculator.forecastState(
             s,
-            PlanCalculator.elapsedDays(lastHours),
+            emptyMap(),
             PlanCalculator.daysInMonth(lastHours),
             lastHours,
         )
@@ -199,7 +200,7 @@ class PlanCalculatorTest {
         val used = 9L * 1024 * 1024
         val balance = 1L * 1024 * 1024
         val s = summary(used = used, balance = balance, over = 0L)
-        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        val state = PlanCalculator.forecastState(s, twoFullDays(now, 1024L * 1024L), days, now)
         assertTrue(state is ForecastState.Value)
         state as ForecastState.Value
         assertTrue(state.exhaustDate != null)
@@ -227,7 +228,7 @@ class PlanCalculatorTest {
     @Test
     fun forecast_surplus_reportsRemainingGb() {
         val s = summary(used = 1L * 1024 * 1024, balance = 100L * 1024 * 1024, over = 0L)
-        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        val state = PlanCalculator.forecastState(s, twoFullDays(now, 1024L), days, now)
         assertTrue(state is ForecastState.Value)
         state as ForecastState.Value
         assertNull(state.exhaustDate)
@@ -240,7 +241,7 @@ class PlanCalculatorTest {
     fun forecast_balanceZero_isExhausted() {
         // total 正常、已用 > 0、剩余 0：本月通用流量已经用完
         val s = summary(used = 1_000_000L, balance = 0L, over = 0L)
-        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        val state = PlanCalculator.forecastState(s, emptyMap(), days, now)
         assertEquals(ForecastState.Exhausted, state)
         assertEquals("本月通用流量已用尽", PlanCalculator.forecastText(state))
     }
@@ -249,7 +250,7 @@ class PlanCalculatorTest {
     fun forecast_overOneKb_isExhausted_evenWhenBalanceRemains() {
         // 已超量 1KB：OVER 优先于 Value（即使接口还给了剩余量）
         val s = summary(used = 9_000_000L, balance = 1_000L, over = 1L)
-        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        val state = PlanCalculator.forecastState(s, emptyMap(), days, now)
         assertEquals(ForecastState.Exhausted, state)
         assertEquals("本月通用流量已用尽", PlanCalculator.forecastText(state))
     }
@@ -261,7 +262,7 @@ class PlanCalculatorTest {
         val s = summary(used = 1_000_000L, balance = 0L, over = 0L)
         val state = PlanCalculator.forecastState(
             s,
-            PlanCalculator.elapsedDays(lastHours),
+            emptyMap(),
             PlanCalculator.daysInMonth(lastHours),
             lastHours,
         )
@@ -272,7 +273,7 @@ class PlanCalculatorTest {
     fun forecast_totalZero_isMetered_overExhausted() {
         // total == 0（接口明确给 0）优先于「剩余 0」：按量计费，不是「已用尽」
         val s = summary(used = 0L, balance = 0L, over = 0L)
-        val state = PlanCalculator.forecastState(s, elapsed, days, now)
+        val state = PlanCalculator.forecastState(s, emptyMap(), days, now)
         assertEquals(ForecastState.Metered, state)
         assertEquals("按量计费/不限量，无预测", PlanCalculator.forecastText(state))
     }
@@ -281,10 +282,10 @@ class PlanCalculatorTest {
     fun forecast_missingFields_isNoTotal_overExhausted() {
         // 字段缺失（balance null）优先于「已用尽」；over > 0 也不改 NoTotal
         val s = summary(used = 1_000L, balance = null, over = 500L)
-        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(s, elapsed, days, now))
+        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(s, emptyMap(), days, now))
         // total 缺失同理
         val noTotal = summary(used = null, balance = 1_000L, over = null)
-        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(noTotal, elapsed, days, now))
+        assertEquals(ForecastState.NoTotal, PlanCalculator.forecastState(noTotal, emptyMap(), days, now))
     }
 
     // ---- v1.6 显示口径（PLAN §9：GB/MB 自适应、单位前留空格；唯一实现 ui/Format.kt#flowText） ----
@@ -294,6 +295,82 @@ class PlanCalculatorTest {
         assertEquals("日均可用 1 GB", PlanCalculator.allowanceLine(1024.0 * 1024.0))
         assertEquals("日均可用 512 MB", PlanCalculator.allowanceLine(512.0 * 1024.0))
         assertEquals("日均可用 —", PlanCalculator.allowanceLine(null))   // 缺失仍是「—」，不是 0MB
+    }
+
+    // ---- v2.3：完整日近 7 日速度（不含今天，缺口跳过，跨月不进入窗口） ----
+
+    private fun twoFullDays(now: Instant, perDayKb: Long): Map<LocalDate, Long> {
+        val today = now.atZone(com.keke.telecomflow.core.CN_ZONE).toLocalDate()
+        return mapOf(today.minusDays(2) to perDayKb, today.minusDays(1) to perDayKb)
+    }
+
+    @Test
+    fun rollingDaily_threeFullDays_is277GbPerDay() {
+        val today = LocalDate.of(2026, 12, 4)
+        // 用户实测日用量 6.49 / 0.76 / 1.07 GB（1 GB = 1048576 KB）
+        val daily = mapOf(
+            LocalDate.of(2026, 12, 1) to 6_805_258L,
+            LocalDate.of(2026, 12, 2) to 796_918L,
+            LocalDate.of(2026, 12, 3) to 1_122_022L,
+        )
+        val rateKb = PlanCalculator.rollingDailyKb(daily, today)!!
+        val rateGb = rateKb.toDouble() / 1024.0 / 1024.0
+        assertEquals("≈2.77 GB/天（完整日口径，不是被小数天摊薄的 2.33）", 2.77, rateGb, 0.01)
+    }
+
+    @Test
+    fun rollingDaily_gapDaysAreSkipped() {
+        val today = LocalDate.of(2026, 12, 4)
+        val daily = mapOf(
+            LocalDate.of(2026, 12, 1) to 1_000L,
+            // 12-02 缺失（缺口）
+            LocalDate.of(2026, 12, 3) to 3_000L,
+        )
+        assertEquals(2_000L, PlanCalculator.rollingDailyKb(daily, today))
+    }
+
+    @Test
+    fun rollingDaily_singleFullDay_returnsNull() {
+        val today = LocalDate.of(2026, 12, 4)
+        val daily = mapOf(LocalDate.of(2026, 12, 3) to 9_999L)
+        assertNull("完整日 < 2 → 不预测", PlanCalculator.rollingDailyKb(daily, today))
+    }
+
+    @Test
+    fun rollingDaily_excludesTodayAndPreviousMonth() {
+        val today = LocalDate.of(2026, 12, 3)
+        val daily = mapOf(
+            LocalDate.of(2026, 11, 29) to 5_000_000L,   // 上月：不得进入窗口
+            LocalDate.of(2026, 11, 30) to 5_000_000L,
+            LocalDate.of(2026, 12, 1) to 1_000L,
+            LocalDate.of(2026, 12, 2) to 3_000L,
+            LocalDate.of(2026, 12, 3) to 9_000_000L,    // 今天：不得进入窗口
+        )
+        assertEquals(2_000L, PlanCalculator.rollingDailyKb(daily, today))
+    }
+
+    @Test
+    fun forecast_todayUsageIsNotCountedTwice() {
+        val today = Instant.parse("2026-12-17T04:00:00Z")   // 12-17 12:00 CST
+        val used = 17L * 1024L * 1024L                        // 已含今天已用
+        val balance = 100L * 1024L * 1024L
+        val s = summary(used = used, balance = balance, over = 0L)
+        val perDay = 1024L * 1024L                             // 1GB/完整日
+        val state = PlanCalculator.forecastState(s, twoFullDays(today, perDay), 31, today)
+        state as ForecastState.Value
+        // afterToday = 31 − 17 = 14 天；今天已用已在 used 里，不再乘
+        assertEquals(used + 14.0 * perDay, state.projectedUsedKb, 0.001)
+        assertEquals(balance - 14.0 * perDay, state.projectedBalanceKb, 0.001)
+    }
+
+    @Test
+    fun forecast_tooEarly_withFewerThanTwoFullDays() {
+        val s = summary(used = 10_000L, balance = 990_000L, over = 0L)
+        val today = Instant.parse("2026-12-04T04:00:00Z")
+        assertEquals(
+            ForecastState.TooEarly,
+            PlanCalculator.forecastState(s, mapOf(LocalDate.of(2026, 12, 3) to 1_000L), 31, today),
+        )
     }
 
     @Test

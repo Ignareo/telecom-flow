@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>流量余量 · 首页视觉稿</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --bg: #F5F8F6;
+    --surface: #FFFFFF;
+    --surface-raised: #EEF3F0;
+    --accent: #137A5B;
+    --consumed: #C9601C;
+    --text: #17241E;
+    --text-muted: #6B7E74;
+    --text-faint: #93A39B;
+    --line: #DCE6E0;
+    --stage: #E8EEEA;
+    --shadow: 0 24px 64px rgba(23, 36, 30, .10);
+  }
+  [data-theme="dark"] {
+    --bg: #0E1A17;
+    --surface: #162723;
+    --surface-raised: #1D332D;
+    --accent: #48E5A0;
+    --consumed: #F2A93B;
+    --text: #E6F0EB;
+    --text-muted: #8CA69A;
+    --text-faint: #5C7569;
+    --line: #2B443A;
+    --stage: #091310;
+    --shadow: 0 28px 70px rgba(0, 0, 0, .45);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--stage);
+    color: var(--text);
+    font-family: var(--font-sans);
+    display: grid;
+    place-items: center;
+    padding: 32px 16px;
+    transition: background .35s ease, color .35s ease;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    width: 100%;
+    max-width: 430px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 26px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    transition: background .35s ease, border-color .35s ease;
+  }
+  @media (max-width: 480px) {
+    body { padding: 0; display: block; }
+    .app { max-width: none; border: 0; border-radius: 0; box-shadow: none; min-height: 100vh; }
+  }
+
+  .topbar {
+    height: 58px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar__label { font-size: 12.5px; color: var(--text-muted); }
+  .topbar__actions { display: flex; gap: 4px; }
+  .icon-btn {
+    width: 34px; height: 34px;
+    display: grid; place-items: center;
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background .2s ease, color .2s ease;
+  }
+  .icon-btn:hover { background: var(--surface-raised); color: var(--text); }
+  .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .icon-btn svg { width: 18px; height: 18px; }
+
+  .hero { padding: 30px 22px 24px; }
+  .hero__label { font-size: 13px; color: var(--text-muted); }
+  .hero__value {
+    font-family: var(--font-mono);
+    font-size: clamp(52px, 13vw, 76px);
+    font-weight: 500;
+    line-height: 1.06;
+    letter-spacing: -.055em;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    margin-top: 4px;
+  }
+  .hero__unit { font-size: .38em; letter-spacing: 0; margin-left: 6px; }
+  .gauge {
+    height: 6px;
+    margin-top: 20px;
+    background: var(--surface-raised);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .gauge__fill { height: 100%; width: 89.9%; background: var(--accent); border-radius: inherit; }
+  .hero__meta { margin-top: 10px; font-size: 11.5px; color: var(--text-faint); }
+
+  .consumption { padding: 0 22px 26px; }
+  .consumption__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 13px 14px 14px;
+  }
+  .stat__label { font-size: 11.5px; color: var(--text-muted); }
+  .stat__value {
+    font-family: var(--font-mono);
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums;
+    margin-top: 5px;
+  }
+  .stat__value--consumed { color: var(--consumed); }
+  .stat__value--accent { color: var(--accent); }
+  .stat__unit { font-size: .48em; margin-left: 2px; }
+  .consumption__note { margin: 14px 0 0; font-size: 11.5px; color: var(--text-faint); line-height: 1.55; }
+  .consumption__summary {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    line-height: 1.6;
+  }
+  .consumption__summary b { font-weight: 600; color: var(--text); }
+
+  .chart-section { padding: 22px 22px 20px; border-top: 1px solid var(--line); }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .section-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+  .section-head__meta { font-family: var(--font-mono); font-size: 11.5px; color: var(--consumed); }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .chart text { font-family: var(--font-mono); }
+  .chart .grid line { stroke: var(--line); stroke-width: 1; }
+  .chart .axis-label { fill: var(--text-faint); font-size: 9px; }
+  .chart .x-label { fill: var(--text-faint); font-size: 9.5px; }
+  .chart .x-label--today { fill: var(--accent); font-size: 10px; font-weight: 600; }
+  .chart .trend { fill: none; stroke: var(--consumed); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .chart .dot { fill: var(--consumed); }
+  .chart .halo { fill: var(--accent); opacity: .18; }
+  .chart .today-dot { fill: var(--accent); }
+  .chart .area-stop-1 { stop-color: var(--consumed); stop-opacity: .22; }
+  .chart .area-stop-2 { stop-color: var(--consumed); stop-opacity: 0; }
+  .chart-note { margin: 10px 0 0; font-size: 10.5px; color: var(--text-faint); line-height: 1.6; }
+  .chart-status { margin: 10px 0 0; font-size: 11.5px; color: var(--text-muted); }
+
+  .forecast {
+    margin: 0 22px 22px;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--consumed);
+    border-radius: 4px 12px 12px 4px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+  .forecast b { font-family: var(--font-mono); color: var(--consumed); font-weight: 600; }
+
+  .details { border-top: 1px solid var(--line); }
+  .details details { border-bottom: 1px solid var(--line); }
+  .details summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 22px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .details summary::-webkit-details-marker { display: none; }
+  .details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .details summary svg { width: 14px; height: 14px; color: var(--text-faint); transition: transform .2s ease; }
+  .details details[open] summary svg { transform: rotate(180deg); }
+  .details__body { padding: 0 22px 16px; font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); line-height: 1.7; }
+
+  .bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+  }
+  .nav-item {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 12px 0 14px;
+    font-size: 11px;
+    color: var(--text-faint);
+    text-decoration: none;
+  }
+  .nav-item[aria-current="page"] { color: var(--accent); }
+  .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .nav-item svg { width: 20px; height: 20px; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .hero { animation: rise .45s ease both; }
+  .consumption { animation: rise .45s ease .06s both; }
+  .chart-section { animation: rise .45s ease .12s both; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="topbar">
+    <span class="topbar__label">12 月账期 · 通用流量</span>
+    <div class="topbar__actions">
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="切换到浅色主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="刷新数据">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero__label">剩余通用流量</div>
+    <div class="hero__value">75.97<span class="hero__unit">GB</span></div>
+    <div class="gauge" role="img" aria-label="本月额度剩余 89.9%">
+      <div class="gauge__fill"></div>
+    </div>
+    <div class="hero__meta">更新于 18 分钟前</div>
+  </section>
+
+  <section class="consumption">
+    <div class="consumption__grid">
+      <div class="stat">
+        <div class="stat__label">今天已用</div>
+        <div class="stat__value stat__value--consumed">260<span class="stat__unit">MB</span></div>
+      </div>
+      <div class="stat">
+        <div class="stat__label">月额度已用</div>
+        <div class="stat__value stat__value--accent">10.1<span class="stat__unit">%</span></div>
+      </div>
+    </div>
+    <p class="consumption__note">自今日首次刷新起 · 接口仅提供月累计</p>
+    <p class="consumption__summary">本月共 <b>84.53 GB</b> · 日均可用 <b>2.79 GB</b></p>
+  </section>
+
+  <section class="chart-section">
+    <div class="section-head">
+      <h2>每日用量</h2>
+      <span class="section-head__meta">今天 260 MB</span>
+    </div>
+    <div class="chart">
+      <svg viewBox="0 0 340 134" role="img" aria-label="每日用量：12 月 1 日 6.8 GB，2 日约 0.9 GB，3 日约 1.15 GB，4 日 260 MB">
+        <defs>
+          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" class="area-stop-1"/><stop offset="100%" class="area-stop-2"/>
+          </linearGradient>
+        </defs>
+        <g class="grid">
+          <line x1="40" y1="20" x2="340" y2="20"/>
+          <line x1="40" y1="68" x2="340" y2="68"/>
+          <line x1="40" y1="116" x2="340" y2="116"/>
+        </g>
+        <g class="axis-label">
+          <text x="6" y="23">6.8</text><text x="6" y="71">3.4</text><text x="27" y="119">0</text>
+        </g>
+        <path class="area" d="M48,20 L125,103 L202,100 L202,116 L48,116 Z" fill="url(#areaGrad)"/>
+        <polyline class="trend" points="48,20 125,103 202,100"/>
+        <circle class="dot" cx="48" cy="20" r="3.5"/>
+        <circle class="dot" cx="125" cy="103" r="2.8"/>
+        <circle class="dot" cx="202" cy="100" r="2.8"/>
+        <circle class="halo" cx="279" cy="112" r="10"/>
+        <circle class="today-dot" cx="279" cy="112" r="4.5"/>
+        <g class="x-label" text-anchor="middle">
+          <text x="48" y="131">12/1</text><text x="125" y="131">12/2</text><text x="202" y="131">12/3</text>
+        </g>
+        <text class="x-label--today" x="279" y="131" text-anchor="middle">12/4</text>
+      </svg>
+    </div>
+    <p class="chart-note">浅色为本机读数（该日账单不可用）；不同来源与断档日之间不连线</p>
+    <p class="chart-status">样本不足，暂不评估趋势</p>
+  </section>
+
+  <div class="forecast">按当前速度，月底剩余约 <b>1.22 GB</b></div>
+
+  <section class="details">
+    <details>
+      <summary>语音、欠费、余额与套餐详情 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="details__body">通用语音 320 分钟 · 余额 ¥18.40 · 欠费 ¥0.00</div>
+    </details>
+    <details>
+      <summary>流量包明细 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="details__body">国内通用流量包 10 GB · 12/1 - 12/31</div>
+    </details>
+  </section>
+
+  <nav class="bottom-nav" aria-label="主导航">
+    <a class="nav-item" href="#" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
+      首页
+    </a>
+    <a class="nav-item" href="#">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
+      导入
+    </a>
+    <a class="nav-item" href="#">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="8" cy="17" r="2" fill="currentColor" stroke="none"/></svg>
+      设置
+    </a>
+  </nav>
+</main>
+
+<script>
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>';
+  const sun = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  function setTheme(theme) {
+    root.dataset.theme = theme;
+    toggle.innerHTML = theme === 'dark' ? sun : moon;
+    toggle.setAttribute('aria-label', theme === 'dark' ? '切换到浅色主题' : '切换到深色主题');
+  }
+  toggle.addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
+  const initialTheme = new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark';
+  setTheme(initialTheme);
+</script>
+</body>
+</html>

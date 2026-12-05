@@ -163,6 +163,10 @@ class ScheduleStateStore(
         notificationsEnabled = prefs[KEY_NOTIFY_ENABLED] ?: true,
         exactAlarmEnabled = prefs[KEY_EXACT_ENABLED] ?: false,
         notificationPermissionAsked = prefs[KEY_NOTIFY_PERMISSION_ASKED] ?: false,
+        widgetOpacityPct = prefs[KEY_WIDGET_OPACITY_PCT]?.toInt() ?: Consts.WIDGET_DEFAULT_OPACITY_PCT,
+        widgetShowToday = prefs[KEY_WIDGET_SHOW_TODAY] ?: true,
+        widgetShowRefresh = prefs[KEY_WIDGET_SHOW_REFRESH] ?: true,
+        reconcileEqualKb = prefs[KEY_RECONCILE_EQUAL_KB] ?: Consts.RECONCILE_EQUAL_KB,
     )
 
     /** 坏时间戳（手改 / 旧版本 / 磁盘损坏）按「缺失」处理：返回 null，不让整个状态机崩在解析上。 */
@@ -188,6 +192,10 @@ class ScheduleStateStore(
         prefs[KEY_NOTIFY_ENABLED] = state.notificationsEnabled
         prefs[KEY_EXACT_ENABLED] = state.exactAlarmEnabled
         prefs[KEY_NOTIFY_PERMISSION_ASKED] = state.notificationPermissionAsked
+        prefs[KEY_WIDGET_OPACITY_PCT] = state.widgetOpacityPct.toLong()
+        prefs[KEY_WIDGET_SHOW_TODAY] = state.widgetShowToday
+        prefs[KEY_WIDGET_SHOW_REFRESH] = state.widgetShowRefresh
+        prefs[KEY_RECONCILE_EQUAL_KB] = state.reconcileEqualKb
     }
 
     private fun MutablePreferences.putOrRemove(key: Preferences.Key<String>, value: String?) {
@@ -209,5 +217,9 @@ class ScheduleStateStore(
         val KEY_NOTIFY_ENABLED = booleanPreferencesKey("notificationsEnabled")
         val KEY_EXACT_ENABLED = booleanPreferencesKey("exactAlarmEnabled")
         val KEY_NOTIFY_PERMISSION_ASKED = booleanPreferencesKey("notificationPermissionAsked")
+        val KEY_WIDGET_OPACITY_PCT = longPreferencesKey("widgetOpacityPct")
+        val KEY_WIDGET_SHOW_TODAY = booleanPreferencesKey("widgetShowToday")
+        val KEY_WIDGET_SHOW_REFRESH = booleanPreferencesKey("widgetShowRefresh")
+        val KEY_RECONCILE_EQUAL_KB = longPreferencesKey("reconcileEqualKb")
     }
 }

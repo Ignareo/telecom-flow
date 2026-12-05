@@ -28,4 +28,10 @@ object SettingsIntents {
             .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
 
     fun batteryWhitelist(): Intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+
+    /**
+     * 本机流量统计的「使用情况访问」授权页（PLAN §8 本地数据源）。
+     * 只跳系统页：`PACKAGE_USAGE_STATS` 是 system-level appop，三方 App 不能自授，也不做静默重试。
+     */
+    fun usageAccessSettings(): Intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
 }

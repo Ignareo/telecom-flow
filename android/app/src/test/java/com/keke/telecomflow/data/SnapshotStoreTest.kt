@@ -337,19 +337,6 @@ class SnapshotStoreTest {
     }
 
     @Test
-    fun dailyAverageKb_meanOfPositiveDeltas() {
-        val d1 = snap(date = day.minusDays(2), used = 100L)
-        val d2 = snap(date = day.minusDays(1), used = 250L)
-        val d3 = snap(date = day, used = 500L)
-        assertEquals(200L, SnapshotRules.dailyAverageKb(listOf(d1, d2, d3), days = 3)) // (150+250)/2
-    }
-
-    @Test
-    fun dailyAverageKb_noPoints_returnsNull() {
-        assertEquals(null, SnapshotRules.dailyAverageKb(listOf(snap(date = day)), days = 7))
-    }
-
-    @Test
     fun dailyUsageKb_gapInDates_skipsBrokenPair() {
         val d1 = snap(date = day.minusDays(3), used = 100L)
         val d2 = snap(date = day, used = 400L)              // 断 2 天

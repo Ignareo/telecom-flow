@@ -155,6 +155,10 @@ class ScheduleStateStoreTest {
                     notificationsEnabled = false,
                     exactAlarmEnabled = true,
                     notificationPermissionAsked = true,
+                    widgetOpacityPct = 40,
+                    widgetShowToday = false,
+                    widgetShowRefresh = false,
+                    reconcileEqualKb = 30L * 1024L,
                 )
             }
             val loaded = store.load()
@@ -168,6 +172,25 @@ class ScheduleStateStoreTest {
             assertEquals(false, loaded.notificationsEnabled)
             assertEquals(true, loaded.exactAlarmEnabled)
             assertEquals(true, loaded.notificationPermissionAsked)
+            assertEquals(40, loaded.widgetOpacityPct)
+            assertEquals(false, loaded.widgetShowToday)
+            assertEquals(false, loaded.widgetShowRefresh)
+            assertEquals(30L * 1024L, loaded.reconcileEqualKb)
+        }
+    }
+
+    @Test
+    fun widgetAppearance_missingKeys_fallBackToDefaults() {
+        // 新文件 = 旧版本 / 手动清键后的盘面：外观三键缺失按默认值处理，不崩、不写 0
+        newFile()
+        withStore(importId = null) { store ->
+            store.update { it.copy(lastAttemptAt = Instant.parse("2026-12-02T06:00:00Z")) }
+            val loaded = store.load()
+            assertEquals(85, loaded.widgetOpacityPct)
+            assertEquals(true, loaded.widgetShowToday)
+            assertEquals(true, loaded.widgetShowRefresh)
+            // 对账阈值新键缺失 → 默认 50MB（靠默认值免迁移，不写 0）
+            assertEquals(50L * 1024L, loaded.reconcileEqualKb)
         }
     }
 
