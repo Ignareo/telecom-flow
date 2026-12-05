@@ -203,10 +203,10 @@
 | 项 | 路径 |
 |---|---|
 | 汇总（签名前构建） | `evidence/release-prep/build/00-SUMMARY.md` |
-| 全量单测 | `evidence/release-prep/build/01-unit-tests.log`（413 / 0 / 1 skipped） |
+| 全量单测（签名前构建，单测不受签名影响） | `evidence/release-prep/build/01-unit-tests.log`（413 / 0 / 1 skipped） |
 | assembleRelease | `evidence/release-prep/build/02-assemble-release.log` |
-| check_size | `evidence/release-prep/build/03-check-size.log`（4.68 MiB，退出 0） |
-| aapt2 badging | `evidence/release-prep/build/04-aapt2-badging.log` |
+| check_size | `evidence/release-prep/release-signed/05-check-size.log`（4,909,394 字节 / 4.68 MiB，余量 1,382,062，退出 0） |
+| aapt2 badging | `evidence/release-prep/release-signed/04-aapt2-badging.log` |
 | 签名证书 | `evidence/release-prep/release-signed/03-apksigner-verify.log`、`07-signature-scheme-matrix.log`（`CN=telecom-flow`，V2 + V3） |
 | 正式签名包摘要 | `evidence/release-prep/release-signed/00-SIGNED-SUMMARY.md`（4,909,394 B / sha256 0e98af…ade42） |
 | instrumentation 编译 | `evidence/release-prep/build/06-compile-androidtest.log` |
