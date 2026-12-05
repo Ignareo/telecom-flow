@@ -1,8 +1,8 @@
 # 仓库卫生检查：**不依赖 Android SDK**，因此在托管 runner 上可跑。
 # 为什么不做 Android 构建：工程是 compileSdk 37 + compileSdkMinor = 2（SDK 37.2），
 # 托管 runner 上没有该平台，Gradle job 必然失败。Android 单测见 android-ci.yml（自托管，手动触发）。
-# 本工作流同样**未在 GitHub Actions 实跑**（本地无公网 runner 复现），属未验证项；
-# 本地等价命令见 docs/release-checklist.md「CI / 仓库卫生」一节。
+# 本工作流已在 push 触发下实跑成功（run 47542316313 / 47542777695，均 success）；
+# Android 单测不在本文件里跑，见 android-ci.yml（自托管、手动触发，仍未实跑）。
 name: Checks
 
 on:

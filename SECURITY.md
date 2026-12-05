@@ -55,8 +55,10 @@ token 或手机号，请按上面的私密渠道报告，不要开公开 issue �
 
 - DN：`CN=telecom-flow, OU=Personal, O=telecom-flow, L=Shanghai, ST=Shanghai, C=CN`
 - 证书 SHA-256 指纹：`4a6dc6b21aaf1d5138b155a5b2e5571fdd98eb52630fdfeedb2ba44ac9f17d40`
-- 签名方案：**V3 only**（RSA 4096 / SHA384withRSA）。实测 `apksigner verify -v` 为 v1=false / v2=false / v3=true；
-  v2 只服务 API 24–27，本包 `minSdk 36` 不需要，所以签名工具没有产出 v2。装有本包的设备走 v3 校验，不受影响。
+- 签名方案：**V2 + V3 两块并存**（RSA 4096 / SHA384withRSA），v1 未启用；`minSdk 36` 设备按 v3 校验。
+  注意 `apksigner verify -v` 默认只报「当前 SDK 区间用到哪个方案」，不报「包里有没有」：按
+  `--min-sdk-version 24 --max-sdk-version 27` 校验可见 `v2=true`；直接解析 APK Signing Block 也可见
+  v2 块 `0x7109871a` 与 v3 块 `0xf05368c0` 同时存在。
 
 自签意味着没有第三方 CA 背书：安装器只校验「同包名 + 同签名」，不校验来源，所以请从本仓库的
 Releases 页下载，不要信任第三方镜像站给的同一包名安装包。

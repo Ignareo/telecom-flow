@@ -183,9 +183,10 @@
 ## G. CI / 仓库卫生
 
 - [ ] **checks.yml**（`.github/workflows/checks.yml`，`ubuntu-latest`，不依赖 Android SDK）：
-  本机等价命令是上面的 F 段扫描 + 链接检查；**该 workflow 未在 GitHub Actions 实跑，属未验证项**。
+  本机等价命令是上面的 F 段扫描 + 链接检查；**已在 push 触发下实跑成功**（run 47542316313 / 47542777695，
+  均 success，`gh run list` 可复查）。
 - [ ] **android-ci.yml**（`.github/workflows/android-ci.yml`）：`workflow_dispatch` + 自托管 runner
-  （label `android-sdk-37`），跑 `:app:testDebugUnitTest`。**未实跑验证**；
+  （label `android-sdk-37`），跑 `:app:testDebugUnitTest`。**仍未实跑验证**（无自托管 runner 可 dispatch）；
   不能改成 `ubuntu-latest`——托管镜像没有 `platforms;android-37.2`（compileSdk 37 + minor 2），必然失败。
 - [ ] 两个 workflow 的成败都**不作为发布门禁**；发布门禁是本清单 B 段的本地命令。
 
@@ -194,7 +195,7 @@
 - [ ] **真机 instrumentation 未跑**：`connectedDebugAndroidTest` 需要在线设备；本次 `adb devices` 为空，
   只做到 `:app:compileDebugAndroidTestKotlin`（编译通过）。真机用例清单见 [docs/testing.md](testing.md)。
 - [ ] **vivo 负一屏（原子组件）未验证**：只做过调研（`tools/research-m5.md`），不做支持承诺。
-- [ ] **两个 GitHub workflow 未在 Actions 实跑**（见 G 段）。
+- [ ] **android-ci.yml 未在 Actions 实跑**（checks.yml 已实跑通过，见 G 段；Android 单测 job 需自托管 runner）。
 - [ ] **Android 16（API 36）安装行为未实测**：本机基线设备是 Android 17（API 37）。
 
 ## 证据索引（本次基线）
