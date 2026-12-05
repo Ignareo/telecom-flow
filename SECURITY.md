@@ -51,8 +51,12 @@ token 或手机号，请按上面的私密渠道报告，不要开公开 issue �
 
 ## 关于签名
 
-**发布包的证书**：GitHub Release 附件 `TelecomFlow-v1.1.0-release.apk` 用**自签发布证书**签名
-（`CN=telecom-flow`），证书 `SHA-256` 指纹写在 Release 说明与 `docs/release-checklist.md` C 段实测记录里。
+**发布包的证书**：GitHub Release 附件 `TelecomFlow-v1.1.0-release.apk` 用**自签发布证书**签名。
+
+- DN：`CN=telecom-flow, OU=Personal, O=telecom-flow, L=Shanghai, ST=Shanghai, C=CN`
+- 证书 SHA-256 指纹：`4a6dc6b21aaf1d5138b155a5b2e5571fdd98eb52630fdfeedb2ba44ac9f17d40`
+- 签名方案：V2 + V3（RSA 4096 / SHA384withRSA），`apksigner verify` 通过
+
 自签意味着没有第三方 CA 背书：安装器只校验「同包名 + 同签名」，不校验来源，所以请从本仓库的
 Releases 页下载，不要信任第三方镜像站给的同一包名安装包。
 

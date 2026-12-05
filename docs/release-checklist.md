@@ -60,7 +60,8 @@
 - [ ] **确认用的是哪张证书**（v1.1.0 起发布包是**自签发布证书**，不是调试证书）：
   ```bash
   apksigner verify --print-certs <APK>
-  # v1.1.0 实测：DN = CN=telecom-flow；SHA-256 见 Release 说明与 evidence/release-prep/release-signed/
+  # v1.1.0 实测：DN = CN=telecom-flow, OU=Personal, O=telecom-flow, L=Shanghai, ST=Shanghai, C=CN
+  #            SHA-256 = 4a6dc6b21aaf1d5138b155a5b2e5571fdd98eb52630fdfeedb2ba44ac9f17d40
   # 历史基线（0.2.0–1.0.x，仅作对照）：DN = C=US, O=Android, CN=Android Debug
   #                               SHA-256 = 79e2c999ee85ae4380e55aa41bd4c8e8f44a7ae55393e2ce0a6b18e8fe941c84
   # 默认回落成因仍在：android/keystore.properties 不存在 → 本地构建回落 $HOME/.android/debug.keystore

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="#安装"><img src="https://img.shields.io/badge/5%20%E5%88%86%E9%92%9F%E8%A3%85%E5%88%B0%E6%89%8B%E6%9C%BA-%E8%87%AA%E6%9E%84%E5%BB%BA-48E5A0?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="5 分钟装到手机 · 自构建"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20APK-v1.1.0-48E5A0?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 APK v1.1.0"></a>
 </p>
 
 <p align="center">
@@ -39,12 +39,7 @@
 
 ## 安装
 
-**仓库当前没有 Release 附件，需要自己构建一次**（首次要下载 Gradle 依赖，之后约 1 分钟）。
-
-<!-- 发布 Release 后替换上面的锚点按钮：
-     1) 在 GitHub 建 tag（如 v1.1.0）并把 TelecomFlow-v1.1.0-release.apk 上传为 Release 附件；
-     2) 把首屏 CTA 的 href="#安装" 换成 href="../../releases/latest"，本注释一并删除。
-     未建 Release 之前不要启用 ../../releases/latest，会 404。 -->
+下载 Release 里的 `TelecomFlow-v1.1.0-release.apk` 侧载即可；也可以自己构建一次（首次要下载 Gradle 依赖，之后约 1 分钟）。
 
 ```bash
 # 1) 出包（JDK 21 + Android SDK platforms;android-37.2；仓库自带 gradlew wrapper）
