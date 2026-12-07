@@ -16,8 +16,8 @@ android {
         applicationId = "com.keke.telecomflow"
         minSdk = 36
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("zh")
         ndk { abiFilters += listOf("arm64-v8a") }
