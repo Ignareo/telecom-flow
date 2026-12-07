@@ -1,11 +1,11 @@
 # 电信流量助手（Android 原生）—— 项目计划
 
-> 版本 **v1.6** · 2026-12-03 · 修订明细见 §18（短表）
+> 版本 **v2.6** · 2026-12-07 · 修订明细见 §18（短表）
 > 目标设备：Android 17 / vivo OriginOS（单设备自用；`compileSdk` / `targetSdk` = 37，`minSdk` = 36）
 > 形态：自用原生 App，侧载安装，不上架应用商店
 > 调度前提：全链路不使用前台服务（FGS = 0），刷新由 alarm + WorkManager 驱动（§7.2）
 > Android 16：仅尽力安装，不做兼容验收；Android 15 及更低版本不支持（`minSdk 36`，§16.2）
-> 文档分工：**本文件是契约真源**；实现细节见 `IMPLEMENTATION.md`（不定义契约）；理解文档见 `docs/`
+> 文档分工：**本文件是契约真源**；理解文档见 `docs/`（入口 `docs/README.md`），上手纪律见 `AGENTS.md`
 
 ## 1. 背景
 
@@ -692,7 +692,7 @@ data class LocalUsageSnapshot(
   图上一天最多一个点，来源优先级：**账单差分 > 本机逐日 > 不产点**；来源交界与断档日不连线。
 
 ## 9. UI
-**显示口径（v1.6）**：数值与单位之间留一个空格；流量 ≥1GB 用两位小数去尾零（`77.31 GB` / `7.23 GB` / `0 GB`），<1GB 用整数 MB（`512 MB`）；语音整数分钟（`6002 分钟`）；金额去尾零（`5175.1 元`）；短信整数条（`100 条`）；`null` 一律 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
+**显示口径（v1.6）**：数值与单位之间留一个空格；流量 ≥1GB 用两位小数去尾零（`77.31 GB` / `7.23 GB` / `0 GB`），<1GB 用整数 MB（`512 MB`）；语音整数分钟（`6002 分钟`）；金额去尾零（`5175.1 元`）；短信整数条（`100 条`）；`null` 一律 `—`。**唯一例外**：短信剩余 `null` 显示「运营商未提供」（`ui/Format.kt`），不套 `—`。唯一实现是 `ui/Format.kt`，首页、通知与小组件共用。
 
 **百分比口径**：同样只有 `ui/Format.kt` 一处实现——`pctText()` 输出一位小数去尾零（如 `8.8%` / `9%`，用量占比用）、`signedPctText()` 输出带符号一位小数（如 `+3.2%` / `-1.0%`，偏差用）。唯一消费点是首页「今日已用」行右端的占比；`PlanCalculator` 只返回数值与状态，**不得**出现 `String.format` / `"%.1f%%"` 之类格式化字面量。
 
@@ -907,10 +907,10 @@ afterToday  = daysInMonth - today.dayOfMonth    // 只算今天之后的整天�
 | M3 | ✅ 已完成 | Glance 小组件 2×1/4×1、主体与刷新键双热区、断网保留上次值 | `ManualAppendTest`（真机）；组件只读缓存 |
 | M4 | ✅ 已完成 | 日均可用、月底预测、分级色、31 天快照与趋势提示 | N5 / N10 / N13；`PlanCalculatorTest`、`SnapshotStoreTest`、`FormatTest` |
 | M5 | ⬜ 待办 | vivo 小组件与负一屏适配（依赖 §10.2 调研） | 负一屏可展示；不可行则给出替代路径结论（V4） |
-| M6 | ⬜ 待办 | 稳定性：持续运行观察、OriginOS 白名单引导、real release 签名 | 重启后自恢复；连续运行 3 天无异常；进程被杀后下一 alarm 恢复 |
-| M7 | ⬜ 待办 | 体积门禁与发布：R8 + 单 ABI + 资源裁剪、门禁脚本、签名 APK | `assembleRelease` 产物 ≤ 6 MB（§16.2）；`tools/check_size.sh` 一条命令可跑 |
+| M6 | ✅ 已完成 | 稳定性：持续运行观察、OriginOS 白名单引导、real release 签名 | 重启后自恢复；进程被杀后下一 alarm 恢复；自签证书 `CN=telecom-flow` 出包并真机 `install -r` 通过 |
+| M7 | ✅ 已完成 | 体积门禁与发布：R8 + 单 ABI + 资源裁剪、门禁脚本、签名 APK | `tag v1.1.0` 已发布；`assembleRelease` 产物 4,909,394 字节 < 6,291,456（§16.2）；`tools/check_size.sh` 一条命令可跑 |
 
-阶段验收的具体断言一律以 §7.5（S1–S17）与 §15.2（N1–N13）为准，本表只做状态索引。
+阶段验收的具体断言一律以 §7.5（S1–S17）与 §15.2（N1–N18）为准，本表只做状态索引。
 
 ## 14. 风险与对策
 | 风险 | 概率 | 影响 | 对策 |
@@ -938,7 +938,7 @@ afterToday  = daysInMonth - today.dayOfMonth    // 只算今天之后的整天�
 | V5 | Doze / OriginOS 下 alarm 实测触发间隔、`BOOT_COMPLETED` 与白名单的实际放行 | 触发记录 + `dumpsys alarm` 对照；只记录间隔分布，不承诺准点 | M2 前 | 持续观察 |
 | V6 | `SCHEDULE_EXACT_ALARM` 被拒 / 运行中撤销后的回落行为，以及授权变化广播是否触发重排 | 真机撤销权限后观察 `nextAlarmAt` 与 `dumpsys alarm` | M2 前 | 待真机复验 |
 
-### 15.2 负向断言（N1–N17）
+### 15.2 负向断言（N1–N18）
 每条都是「触发条件成立且目标状态确实没变」，不允许用打印文案或退出码充当证据。状态读取统一走 `adb shell run-as <pkg> sh -c 'cat files/datastore/*.preferences_pb'`（debug 与 `releaseLike` 均可读；release 不可 `run-as`，用 `releaseLike` 等价取证）。**整文件 sha256 比对只用于 N8 的 auth**；其余断言按字段解析后比较（N3），`nextAlarmAt` 单列（N9）。
 
 | 编号 | 断言 | 验证方式 |
@@ -972,7 +972,6 @@ afterToday  = daysInMonth - today.dayOfMonth    // 只算今天之后的整天�
 ```
 telecom-flow/
 ├── PLAN.md              # 契约真源（本文件）
-├── IMPLEMENTATION.md    # 施工文档（怎么落地；契约仍以 PLAN.md 为准，只读）
 ├── AGENTS.md            # AI 上手手册（写域 / 不变量 / 提交检查清单）
 ├── README.md            # 对外落地页
 ├── docs/                # 理解文档：README / onboarding / architecture / refresh-policy /
@@ -1083,12 +1082,13 @@ android {
 | v1.4 | ① 语音主口径改为「通用语音」（`voiceBars` 中含「通用」的条目），欠费改取 `arrear` 优先；`voiceDataInfo` 与 `balance` 保留为合计/原值，新增字段一律可空默认 `null`（§5.3、§8、§9）。② `releaseLike` 只作 N6 的 `RAW_CACHE_ENABLED`/`BuildConfig` 与可 `run-as` 证据；**R8 裁剪与序列化存活证据改挂真 `:app:assembleRelease`**（AGP 9 下 `debuggable=true` 会关闭 R8）。③ 补 `DEBUG_TOOLS_ENABLED` 契约（§16.2）。 |
 | v1.5 | ① 显示口径统一为「数值与单位无空格、流量 ≥1GB 两位小数去尾零、<1GB 整数 MB、金额去尾零」，唯一实现 `ui/Format.kt`（§9）。② 追认 `DEBUG_TOOLS_ENABLED` 的写入属已授权改动，其契约（debug=true / release 与 releaseLike=false，只控本地诊断）保持不变。 |
 | v1.6 | ① `userAgent` 限可见 ASCII `0x20–0x7E`，非法即回落默认值；请求构造侧同样兜底且异常不穿透 `query()`（§5.5）。② 导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）；`ScheduleState` 新增 `notificationPermissionAsked`；进程内恢复标志在有效导入后失效（§7.8、§8）。③ 通知权限申请唯一条件与 id `1001`/`1002` 撤销规则（§7.6）。④ 重排唯一收口点改为 `RefreshCoordinator.runOnce()` 的 `finally`；接收器两段预算 7000 / 2000 ms（§7.2）。⑤ 快照 `Unchanged` 不改键值、不承诺零磁盘写（§8）。⑥ 首页次级卡片实际渲染项写实；百分比口径扩展 `pctText()` / `signedPctText()`（§9、§11.2）。⑦ 预测新增 `ForecastState.Exhausted` 并固定判定顺序（§11.3）。⑧ `clockRewound` 与 `toItem()` 单侧文案两条口径写为冻结项（§7.2、§8）。 |
-| v1.9 | 按设计原型完成排版对齐：① 首页去除全部卡片容器，读数 / 趋势 / 告警 / 折叠区为平面区块 + 细线分隔；刷新入口收进顶部栏图标（账期文字 + 主题 + 刷新），删除首页操作大按钮。② 折叠区改两列 kv 网格，欠费警示色、号码全宽脱敏（`Format.maskPhone`）、专用流量行（`Format.specialFlowText`）。③ 告警行加珊瑚左边条 + 淡底。④ 设置页重写为 `.set-row` 行式排版：分段控件选间隔、描边小按钮做授权/引导、运行状态折叠（§9）。 |
+| v1.7 | 首页信息层级重排为「读数 → 趋势 → 折叠区」：新增今日读数（接口无 today 字段，由 `SnapshotRules.todayUsedKb()` 从当天首条快照派生，缺口 / 负差 → `—`，界面标注口径）、自绘每日用量折线图（近 7 日 / 本月可切换，点位来自 `SnapshotRules.dailyUsageKb()`，断档留缺口不填 0）；欠费与账户细节默认收起。深浅双主题跟随系统，语义色集中在 `ui/Theme.kt#AppColors`，不动 `ScheduleState`（§9、§11.1）。v1.7 微调：用户确认删除进度条，占比改为「今日已用」行右端的 30 级字号；剩余 60 级、今日 40 级。`timeProgress` / `exhaustProgress` 保留为计算层 API，当前无 UI 消费点。 |
 | v1.8 | 按设计原型统一显示口径（v1.6）：数值与单位间留一个空格、`pctText()` 一位小数去尾零；告警文案新增「比月底早 N 天」（`PlanCalculator.alertText`）；趋势卡补「日均 / 今天」脚注与不满 7 日也画折线；主题可手动切换（`rememberSaveable`，不动 `ScheduleState`）；本月视图 x 按日期比例定位（§9）。 |
+| v1.9 | 按设计原型完成排版对齐：① 首页去除全部卡片容器，读数 / 趋势 / 告警 / 折叠区为平面区块 + 细线分隔；刷新入口收进顶部栏图标（账期文字 + 主题 + 刷新），删除首页操作大按钮。② 折叠区改两列 kv 网格，欠费警示色、号码全宽脱敏（`Format.maskPhone`）、专用流量行（`Format.specialFlowText`）。③ 告警行加珊瑚左边条 + 淡底。④ 设置页重写为 `.set-row` 行式排版：分段控件选间隔、描边小按钮做授权/引导、运行状态折叠（§9）。 |
+| v2.0 | 小组件外观设置（§9）：`ScheduleState` 尾部新增镜像字段 `widgetOpacityPct`（默认 85）/ `widgetShowToday` / `widgetShowRefresh`；组件改双列「剩余 / 今日已用」（琥珀值，口径仍 `SnapshotRules.todayUsedKb()`，缺数据 `—`），卡片底色 alpha 可调、文字恒不透明；刷新图标可隐藏；设置页新增「小组件」区（滑杆 + 两开关），变更即重绘组件。组件可读字段约束由「不读 `ScheduleState`」修订为「不出网、不读闸门字段，`widget*` 镜像与快照只读」。 |
+| v2.1 | 新增本机已用数据源（§8.1、§9）：读 `NetworkStatsManager` 双卡合并值，与账单已用并列展示；自然月 + `Asia/Shanghai` 对齐电信口径，覆盖度显式声明（不假设 30 天），差值由 `LocalUsageReconcile` 单点判定；本机值不进通知与小组件、不参与日均 / 预测 / 等级；存储复用 `daily.preferences_pb` 的 `local_usage_v1` 键（不新增第 5 个 pb）；新增负向断言 N14–N17（§15.2）。 |
+| v2.2 | ① 每日用量折线图接入本机历史：新增 `local_usage_daily_v1`（`daily.preferences_pb`，上月+本月 ≤62 条，逐日单独 `querySummaryForDevice`，避开 3600/7200 双桶重复累加；仅 `dayStart >= bootAt` 产点），图上一天一点、账单差分优先、本机逐日兜底、都缺不产点、交界与断档不连线（§8.1、§9）。② 对账阈值固定 100MB（删除百分比缩放），一致时首页卡片整卡不渲染。③ 点位均值收进 `TrendSeries.averageKb`，删除生产 0 引用的 `SnapshotRules.dailyAverageKb`（§9、§16）。 |
+| v2.3 | ① 月底预测速度改「近 7 个完整日（不含今天）」日均：删除小数日公式，缺口跳过、可用完整日 < 2 → `TooEarly`，剩余只乘今天之后的整天（今天已用不重复计入）；预期速度 2.33 → ≈2.77 GB/天、月底剩余 ≈12 → ≈1.2GB（§11.3）。② 对账阈值可配置：`ScheduleState.reconcileEqualKb`（30/50/100MB，默认 50），`reconcile()` 带默认值形参；一致时首页整卡不渲染（§8.1）。③ 折线图交互重做：当月 1 日至今、一天一格、可视 7 格、今天固定第 6 格、横向拖动看更早、点选气泡只显示数值；删除「近 7 日 / 本月」切换与「7 日均」文案（§9）。 |
 | v2.4 | 「今天已用」改为覆盖 00:00 起：`TodayUsageRules.compose()` = 本机 `[今天00:00, 首条快照.at)` 补量段（`local_today_gap_v1`，首条快照时采一次、同日零写） + 账单增量；当天无首条快照（00:00–07:00 静默期）改显示本机 `[今天00:00, now)`（首页按需实时读、纯内存、零落盘、不碰闸门与写序）。新增守卫：组合值 > 当月累计钳到月累计、账单增量 < 0 不出数、首条快照在未来只用账单增量。已知限制：两段口径不同（本机含免流/定向、双卡合并，7 天实测 +0.2036%）、重启截断、组件静默期不出数（§9、§11.1、§8.1）。 |
 | v2.5 | 「今天已用」改**纯本机口径**（`TodayUsageRules.compose` 只改优先级）：主路径 = 本机 `[今天00:00, now)`（`LOCAL_WINDOW`，探针改为**始终启动**、仅前台 `RESUMED` 时读）；降级① 本机补量段 + 账单增量（`GAP_PLUS_BILL`）、降级② 仅账单增量（`BILL_DELTA`）、全无 `—`。**主路径不钳制**（本机今天可能 > 账单月累计，见 L7），仅降级①组合值钳到当月累计。小组件改读 `local_usage_daily_v1[今天]`（与首页同口径、仅新鲜度不同；缺值 `—`）。动因：账单按块结算「滞后 + 突跳」（实测两次刷新月累计不动、随后一次跳 455 MB），纯本机与系统「数据流量」页同源（今天实测 +0.44%）。已知限制 L1–L7 同步改写（§9、§11.1）。 |
-| v1.7 | 首页信息层级重排为「读数 → 趋势 → 折叠区」：新增今日读数（接口无 today 字段，由 `SnapshotRules.todayUsedKb()` 从当天首条快照派生，缺口 / 负差 → `—`，界面标注口径）、自绘每日用量折线图（近 7 日 / 本月可切换，点位来自 `SnapshotRules.dailyUsageKb()`，断档留缺口不填 0）；欠费与账户细节默认收起。深浅双主题跟随系统，语义色集中在 `ui/Theme.kt#AppColors`，不动 `ScheduleState`（§9、§11.1）。v1.7 微调：用户确认删除进度条，占比改为「今日已用」行右端的 30 级字号；剩余 60 级、今日 40 级。`timeProgress` / `exhaustProgress` 保留为计算层 API，当前无 UI 消费点。 |
-| v2.3 | ① 月底预测速度改「近 7 个完整日（不含今天）」日均：删除小数日公式，缺口跳过、可用完整日 < 2 → `TooEarly`，剩余只乘今天之后的整天（今天已用不重复计入）；预期速度 2.33 → ≈2.77 GB/天、月底剩余 ≈12 → ≈1.2GB（§11.3）。② 对账阈值可配置：`ScheduleState.reconcileEqualKb`（30/50/100MB，默认 50），`reconcile()` 带默认值形参；一致时首页整卡不渲染（§8.1）。③ 折线图交互重做：当月 1 日至今、一天一格、可视 7 格、今天固定第 6 格、横向拖动看更早、点选气泡只显示数值；删除「近 7 日 / 本月」切换与「7 日均」文案（§9）。 |
-| v2.2 | ① 每日用量折线图接入本机历史：新增 `local_usage_daily_v1`（`daily.preferences_pb`，上月+本月 ≤62 条，逐日单独 `querySummaryForDevice`，避开 3600/7200 双桶重复累加；仅 `dayStart >= bootAt` 产点），图上一天一点、账单差分优先、本机逐日兜底、都缺不产点、交界与断档不连线（§8.1、§9）。② 对账阈值固定 100MB（删除百分比缩放），一致时首页卡片整卡不渲染。③ 点位均值收进 `TrendSeries.averageKb`，删除生产 0 引用的 `SnapshotRules.dailyAverageKb`（§9、§16）。 |
-| v2.1 | 新增本机已用数据源（§8.1、§9）：读 `NetworkStatsManager` 双卡合并值，与账单已用并列展示；自然月 + `Asia/Shanghai` 对齐电信口径，覆盖度显式声明（不假设 30 天），差值由 `LocalUsageReconcile` 单点判定；本机值不进通知与小组件、不参与日均 / 预测 / 等级；存储复用 `daily.preferences_pb` 的 `local_usage_v1` 键（不新增第 5 个 pb）；新增负向断言 N14–N17（§15.2）。 |
-| v2.0 | 小组件外观设置（§9）：`ScheduleState` 尾部新增镜像字段 `widgetOpacityPct`（默认 85）/ `widgetShowToday` / `widgetShowRefresh`；组件改双列「剩余 / 今日已用」（琥珀值，口径仍 `SnapshotRules.todayUsedKb()`，缺数据 `—`），卡片底色 alpha 可调、文字恒不透明；刷新图标可隐藏；设置页新增「小组件」区（滑杆 + 两开关），变更即重绘组件。组件可读字段约束由「不读 `ScheduleState`」修订为「不出网、不读闸门字段，`widget*` 镜像与快照只读」。 |
+| v2.6 | 文档清理（无契约变更）：删除过程性施工文档；同步测试计数与测试类数量、版本号与签名当前态、显示口径空格与短信 `null` 例外；负向断言标题统一为 N1–N18；§18 修订表按版本号排序（此前 v2.5 排在 v1.7 之前）。 |

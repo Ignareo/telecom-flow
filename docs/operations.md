@@ -176,6 +176,11 @@ tools/check_size.sh path/to/app.apk     # 指定产物
 2. 资源裁剪（`resourceConfigurations += listOf("zh")` 已开）+ 清理未使用资源。
 3. 仍超限再考虑 `android.enableR8.fullMode=true` 并复核 keep 规则。
 
+**R8 与 `kotlinx.serialization`**：R8 裁掉序列化器是本项目最常见的「体积下来了但运行时崩」点
+（`SerializationException: Serializer for class ... is not found` 一类）。改 `proguard-rules.pro` 或
+开 fullMode 后必须与 keep 规则**配对阅读**：`@Serializable` 模型、`serializer()` 调用与反射式 `Json.decodeFromString<T>` 都要有存活保证；
+验证方式是 `assembleRelease` 后跑一次真机冷启动 + 一次导入/刷新，而不是只看体积门禁退出码。
+
 发布前还应确认（release 无法 `run-as`，用 manifest 与 apkanalyzer）：
 
 ```bash
@@ -185,7 +190,7 @@ apkanalyzer manifest print <apk> | grep -i debuggable       # 期望不存在/�
 
 ### 6.1 出正式包（签名 + 装机）
 
-**版本号唯一来源**：`android/app/build.gradle.kts` 的 `versionCode` / `versionName`（当前 `2` / `0.2.0`）；
+**版本号唯一来源**：`android/app/build.gradle.kts` 的 `versionCode` / `versionName`（当前 `5` / `1.2.0`）；
 改版本只动这一处。
 
 **签名策略**（`signingConfigs.release`）：
@@ -195,8 +200,10 @@ apkanalyzer manifest print <apk> | grep -i debuggable       # 期望不存在/�
 | 无 `android/keystore.properties` | `$HOME/.android/debug.keystore`（`CN=Android Debug`） | 与设备已装包同证书，`install -r` 原地升级，datastore 里的凭据与历史保留 |
 | 有 `android/keystore.properties`（gitignore，权限 600） | 文件里的 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 四项 | 覆盖默认，无需改代码 |
 
-- 0.2.0 用 debug 证书出包（`apksigner verify --print-certs` 可复核证书 SHA-256
-  `79e2c999ee85ae4380e55aa41bd4c8e8f44a7ae55393e2ce0a6b18e8fe941c84`）。
+- **当前态（v1.1.0 起）**：发布包走仓库内自签证书 **`CN=telecom-flow`**（`android/keystore.properties` + `.jks` 均 gitignore，权限 600），
+  不再依赖 debug 证书；换机/重装用同一套 `keystore.properties` 才能 `install -r` 原地升级。核对：
+  `apksigner verify --print-certs`。
+- 0.2.0 当时用 debug 证书出包（证书 SHA-256 `79e2c999ee85ae4380e55aa41bd4c8e8f44a7ae55393e2ce0a6b18e8fe941c84`，历史基线）。
 - `releaseLike` 仍是 debug 签名，只作本机取证，不可发布。
 - 以前会出 `app-release-unsigned.apk` 的原因：AGP 只对配置了 `signingConfig` 的 buildType 签名，
   而 `release` 当时没配。

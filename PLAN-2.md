@@ -226,4 +226,4 @@ else if (已有旧值) writePackage(old.copy(stale = true))   // 保留旧值 + 
 | `test/java/.../worker/PackageFetchPolicyTest.kt`（新增） | §7 的 4 |
 | `test/resources/userFluxPackage.sample.json`（新增） | 复制 `tools/fixtures/userFluxPackage.sample.json` |
 
-> 不改：`PLAN.md`、`IMPLEMENTATION.md`、`AndroidManifest.xml`（无新权限/组件）、`MainActivity`、通知相关类、闸门/退避/快照逻辑。
+> 不改：`PLAN.md`、`AndroidManifest.xml`（无新权限/组件）、`MainActivity`、通知相关类、闸门/退避/快照逻辑。

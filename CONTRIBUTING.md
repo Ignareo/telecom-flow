@@ -47,7 +47,6 @@ git status --short   # 不应出现 build/、evidence/、token_v2.json、.env
 | `tools/**` | 电脑端脚本与 fixtures | fixtures 入库前必须脱敏 |
 | `PLAN.md` | 契约真源 | **契约变更先改这里**，再改代码与文档 |
 | `docs/**`、`README.md`、`AGENTS.md` | 文档 | 与代码同步；不写绝对路径与真实凭据 |
-| `IMPLEMENTATION.md` | 施工记录 | 只读，不做「顺手更新」 |
 | `evidence/`、`docs/shots/` | 本地证据 | gitignore，不入库 |
 
 多人并行时只改自己的写域；要跨域先同步，不要「先改了再说」。

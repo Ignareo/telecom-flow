@@ -61,7 +61,6 @@
 ```
 <repo>/
 ├── PLAN.md              # 契约真源：协议、刷新策略、数据模型、显示与计算口径、验收断言
-├── IMPLEMENTATION.md    # 施工细节（4800+ 行，只读；不定义契约）
 ├── AGENTS.md            # AI 上手手册：写域、不变量、提交检查清单
 ├── README.md            # GitHub 落地页
 ├── docs/                # 本目录：9 篇理解文档（入口 docs/README.md）
@@ -101,6 +100,7 @@
 | 真机 | vivo `V2609A` / Android 17（SDK 37），USB 调试已开；`env.sh` 里的 `ANDROID_SERIAL` 可能是别的机器，命令里**显式 `-s <serial>`** |
 | Python | `python3` ≥ 3.9（脚本纯标准库，不用 3.10+ 语法） |
 | SDK 定位 | 一般无需 `android/local.properties`：`gw` 已导出 `ANDROID_HOME`/`ANDROID_SDK_ROOT`。只在绕过 `gw`（如 Android Studio 直开工程）时才写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（该文件已 gitignore） |
+| Kotlin 插件形态 | **AGP 9 内置 Kotlin**：`org.jetbrains.kotlin.android` 已不能再应用（捆上即报 `no longer required since AGP 9.0`），所以 catalog 里只剩 `org.jetbrains.kotlin.plugin.compose` / `...plugin.serialization` 两个编译器子插件需要版本，且**必须同版本** |
 
 `gw` 的作用等价于：`source $ANDROID_TOOLCHAIN_HOME/env.sh && cd <repo>/android && ./gradlew <task>
 --project-cache-dir <toolchain>/project-cache/telecom-flow`。
@@ -182,6 +182,7 @@ adb -s <serial> shell dumpsys notification --noredact | grep -A6 telecomflow
 | 坑 | 现象 | 正确做法 |
 |---|---|---|
 | 直接敲 `gradle` / `./gradlew` | `command not found` / JDK 版本报错 | 一律用 `$ANDROID_TOOLCHAIN_HOME/gw <repo>/android <task>` |
+| 首构建报错看不懂 | 见下方「首构建报错关键字」表 | 按表从上到下逐条排除，别先改依赖版本 |
 | `connectedDebugAndroidTest --offline` 首次失败 | 缺 UTP 工件 `android-test-engine` / `test-result-proto:1.0.8` | 联网跑一次（去掉 `--offline`）把工件进缓存，之后可离线 |
 | 跑完 instrumentation 后设备凭据没了 | App 被卸载重装，`datastore/auth.preferences_pb` 与 Keystore 一起清空 | 跑测试前记录「当前已导入」，跑完**重新粘贴导入**一次 |
 | 自动化导入 token 不稳 | 设备输入法（WeType）把粘贴 JSON 的 `"` `:` 换成智能标点（`{"v":2` → `{"“V：2`）；`adb shell cmd clipboard` 在本机「No shell command implementation」 | 不要指望脚本化粘贴；人工导入，或改用 instrumentation 直调 `PayloadParser` + `AuthStore` 断言 |
@@ -197,3 +198,18 @@ adb -s <serial> shell dumpsys notification --noredact | grep -A6 telecomflow
 - 要动协议/解析：[protocol.md](protocol.md) → `net/RequestBuilder.kt` / `data/FlowParser.kt`
 - 要跑验收/取证：[testing.md](testing.md)、[operations.md](operations.md)
 - 交接前必读：[`../AGENTS.md`](../AGENTS.md)
+
+### 8.1 首构建报错关键字（从上到下逐条排除）
+
+| 报错关键字 | 原因 | 处理 |
+|---|---|---|
+| `Failed to find target with hash string 'android-37'` | 平台目录不在 `$ANDROID_HOME/platforms` | 核对 `platforms/` 有 `android-37.2`（`android-37` 只是 37.0 软链，缺 37.2 会报 minCompileSdk 37.1） |
+| `SDK location not found` | `local.properties` 缺失或 `sdk.dir` 指错 | 写 `sdk.dir=$ANDROID_TOOLCHAIN_HOME/sdk`（该文件不入库） |
+| `Unsupported class file major version` / `requires Java ...` | 没 `source env.sh`，用了系统 JDK | `source $ANDROID_TOOLCHAIN_HOME/env.sh` 后用 `gw`（JDK 21） |
+| `compileSdk 37 requires AGP ...` | AGP 太旧 | 提升 catalog 的 `agp`；AGP 9.x 必须配 Gradle 9.8.0 |
+| `Could not find androidx.glance:glance-appwidget` | catalog 版本写错或仓库未命中 | 确认 `google()` 在 `settings.gradle.kts` 内，核对该版本是否已发布 |
+| `Unresolved reference: actionRunCallback` / `ActionCallback` | Glance 版本 < 1.0 或跨大版本 API 改名 | 升到约束允许的最新稳定线 |
+| `gradlew: command not found` / `Permission denied` | wrapper 丢失或不可执行 | 重新生成 wrapper（`--gradle-version 9.8.0`）；`gw` 用 `sh ./gradlew` 调用，不依赖可执行位 |
+| 构建卡在下载 | 无网络或代理 | `gradle-9.8.0-bin` 已在 `$GRADLE_USER_HOME/wrapper/dists` 缓存，可先加 `--offline` 验证配置 |
+
+首构建通过判据：APK 产出存在、`adb install -r` 成功、冷启动进首页不崩。

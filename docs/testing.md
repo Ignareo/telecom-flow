@@ -1,6 +1,6 @@
 # testing：测试矩阵、命令与负向断言
 
-本文只讲"怎么证明它是对的"。契约条文（S1–S17 / N1–N17 全表）在 `PLAN.md` §7.5 与 §15.2，
+本文只讲"怎么证明它是对的"。契约条文（S1–S17 / N1–N18 全表）在 `PLAN.md` §7.5 与 §15.2，
 本文给**摘要 + 指针**；改刷新链或解析层前，先读对应断言原文。
 
 ## 1. 测试矩阵
@@ -14,7 +14,7 @@
 | 人工真机验收 | alarm 间隔分布、Doze、静默期零出网、重启恢复 | [operations.md](operations.md) 的取证命令 | 是 |
 
 用例数量会随修复增长，**不写死数字**：以 `gw` 输出的 `tests/failures/skipped` 为准
-（当前基线约 166+ 例，唯一 skip 是受 `REAL_PROBE` 门控的探针，属正常）。
+（唯一 skip 是受 `REAL_PROBE` 门控的探针，属正常；具体数字以实际输出为准）。
 
 ## 2. 命令
 
@@ -85,6 +85,11 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | `notify.NotifyActionTest` | 通知三态（关 / 开且有权限 / 开但被拒）；`cancelIdsFor` 撤销 id：`SHOW` → 只撤 `1002`，`CANCEL` / 权限被拒 → 撤 `1001` + `1002` |
 | `net.ConnectivityDispatcherTest` | 回连抖动只请求一次、异常不卡死在途标志 |
 | `data.RealApiProbeTest` | 真实响应 → 与首页格式化一致（默认 skip） |
+| `local.LocalUsageRulesTest` / `local.LocalUsageWindowTest` / `local.LocalUsageReconcileTest` / `local.LocalDailyUsageTest` | 本机窗口与覆盖度、写判定（`Recorded`/`Kept`）、对账差值、逐日聚合（N14/N16） |
+| `data.LocalUsageStoreTest` / `data.LocalDailyUsageStoreTest` | `local_usage_v1` / `local_usage_daily_v1` 落盘：`Kept` 字节不变、损坏按 null（N14/N16） |
+| `local.TodayUsageRulesTest` / `ui.TodayUsageCaptionTest` / `ui.TodayLocalUsageHolderTest` | 今日已用四级降级链、口径文案、静默期探针（超时 / 节流 / 取消 / stale 覆盖） |
+| `local.TodayLocalGapRulesTest` / `data.TodayLocalGapStoreTest` / `worker.CoordinatorGapSamplingTest` | 补量段 `local_today_gap_v1`：`matchesDay`/`decide`、字节级零写、Skip/失败分支不采样（N18） |
+| `ui.LocalUsageCardStateTest` / `ui.TrendSeriesTest` / `widget.WidgetModelTest` | 本机卡片状态映射、折线窗口与命中、组件模型口径 |
 
 真机 instrumentation：
 
@@ -133,7 +138,7 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | 重排单点 | 一次 `runOnce()` 恰好一次 `set*`；`Run` / 各 `Skip` / API 抛异常三条路径都覆盖；`RefreshWorker` 不重复重排；`RECEIVER_BUDGET_MS + RESCHEDULE_BUDGET_MS ≤ 10 000` | `worker.CoordinatorFlowTest` |
 | 快照零写 | `SnapshotUpdate.Unchanged` 不改键值（文件字节逐字节不变、缓冲原值保留）；不把"字节未变"推广成"任何路径都零磁盘写" | `data.SnapshotStoreTest` |
 
-### 5.3 负向断言 N1–N17（`PLAN.md` §15.2 全表）
+### 5.3 负向断言 N1–N18（`PLAN.md` §15.2 全表）
 
 | 编号 | 断言（要点） |
 |---|---|
@@ -154,6 +159,10 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 | N15 | 本机采样失败不改 `RunReport.Success` 与成功路径写序；`Skip`/`X201`/`HttpError` 不采样不写 |
 | N16 | 跨月**不重用**上月本机值、不写 0、不删除旧键 |
 | N17 | 覆盖不足不宣称整月：同时给出「实际可读时长」与「本月已过时长」 |
+| N18 | 今日已用补量段（`local_today_gap_v1`）的四条拦截规则都零写：读数不可信 / 窗口跨开机点 / 同日同端点已有值 / `Skip`·`X201`·`HttpError`·`ParseError` 分支不采样；首页静默期探针无写入者 |
+
+N14–N18 的可跑入口（改本机 / 今日口径时必跑）：`local.LocalUsageRulesTest`（N14/N16）、`data.LocalUsageStoreTest`（N14/N16 落盘字节）、`worker.CoordinatorFlowTest`（N15 写序）、`local.TodayLocalGapRulesTest`（N18 四条拦截）、`data.TodayLocalGapStoreTest`（N18 字节级零写）、`worker.CoordinatorGapSamplingTest`（N18 的 Skip / 失败分支不采样）、`ui.TodayLocalUsageHolderTest` 与 `ui.TodayUsageRulesTest` / `ui.TodayUsageCaptionTest`（今日口径四级降级链）。
+
 
 写测试时的三条硬要求：
 
@@ -180,7 +189,7 @@ tools/check_size.sh            # 退出码 0 通过 / 1 超限 / 2 找不到 APK
 1. **断言落在状态上**：`Verdict` / `RunReport` 对象、DataStore 字段前后对比、目标文件是否存在、
    `auth.preferences_pb` 的 sha256。禁止用打印文案、日志或退出码当证据。
 2. **每条跳过 / 拦截 / 不写入规则至少一条负向用例**：触发条件成立，且断言目标状态**确实没变**
-   （对应 N1–N17 里最接近的一条，在测试注释里写明编号）。
+   （对应 N1–N18 里最接近的一条，在测试注释里写明编号）。
 3. **时间必须注入**：用 `AppClock` 固定时刻（`now = ...`），不得读系统时钟；
    金额用字符串 / 整数分，不用 `Double`；`null` 与 `0` 必须分别断言，不能互相代用。
 

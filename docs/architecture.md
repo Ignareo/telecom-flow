@@ -130,6 +130,7 @@ LocalUsageStore（daily.preferences_pb 的 local_usage_v1 键）
 | `MainActivity.kt` | edge-to-edge 宿主；`POST_NOTIFICATIONS` 仅前台申请；冷启动只补刷不顺延 alarm | 不直接发请求 |
 | `core/Consts.kt` | 常量唯一出处（防抖 30s、skew 5s、minLead 30s、快照 31、门禁 6291456 等） | 数值改动只改这里 |
 | `core/TimeUtil.kt` | `CN_ZONE`、`shift()`（凯撒）、`isQuietHours()`、`nextQuietEnd()` | 时区固定 `Asia/Shanghai`，不跟设备时区 |
+| `core/AppClock.kt` | 时钟唯一注入点：`AppClock` 接口 + `SystemAppClock`（生产） | **全仓唯一允许出现 `Instant.now()` 的文件**；其余生产代码只用注入时钟 |
 | `net/RequestBuilder.kt` | 纯函数构造请求体与 `timestamp()` | 请求体只读 `AuthCredential`，不出现运行期硬编码常量 |
 | `net/TelecomApi.kt` | OkHttp 调用（超时 10/15/10/30s，`retryOnConnectionFailure=false`）+ `RawCache.save` | 必须域名访问（SNI），不 IP 直连 |
 | `net/ApiOutcome.kt` | `ApiClassifier.classify(httpCode, body)` → 5 种 `ApiOutcome` | X201/X110 优先于 resultCode 判定 |
@@ -246,4 +247,4 @@ App 私有目录 `files/datastore/` 下 4 个 Preferences 文件 + `cacheDir` �
 
 - `PLAN.md` 定义契约（§7 刷新策略、§8 数据模型与写序、§9 显示口径、§11 计算口径、§15 负向断言）。
 - 本文件解释**代码如何满足契约**；发现两者不一致时，以代码 + PLAN 为准，
-  并在对应文档标注"事实源"，不要按 `IMPLEMENTATION.md` 的旧叙述改代码。
+  并在对应文档标注"事实源"，不要按二手叙述改代码。

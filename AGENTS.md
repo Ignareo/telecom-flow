@@ -16,7 +16,7 @@
 登录在电脑端完成（`tools/get_token.py`），App 只消费导出的 token，手动粘贴导入后 Keystore AES-GCM 加密存储。
 
 工程形态：`android/` 单模块 `:app`；`tools/` 电脑端脚本与 fixtures；契约 `PLAN.md`；
-施工细节 `IMPLEMENTATION.md`（只读，不定义契约）。
+施工/取证细节以代码、`PLAN.md` 与 `docs/operations.md` 的命令为准，不另设施工文档。
 
 ## 2. 必读顺序（15 分钟）
 
@@ -59,7 +59,6 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
 | `tools/**` | 电脑端脚本与 fixtures | fixtures 入库前必须脱敏 |
 | `PLAN.md` | 契约真源 | 契约变更先改这里，再改代码与文档 |
 | `docs/**`、`README.md`、`AGENTS.md` | 文档 | 与代码同步；不写绝对路径与真实凭据 |
-| `IMPLEMENTATION.md` | 施工记录 | **只读**，不做"顺手更新" |
 | `evidence/`、`docs/shots/` | 本地证据 | gitignore，不入库 |
 
 多人并行时只碰自己的写域；需要跨域先同步，不要"先改了再说"。
@@ -77,7 +76,7 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
    唯一例外是 `NEEDS_REIMPORT`（立即落 `needsReimport = true`）。
 5. **30 秒防抖**对所有触发源一致；`MANUAL` 是唯一跳过静默期 / 最小间隔 / 退避的触发源。
 6. **X201 不计数、不退避**：`failStreak` 不变、`nextEligibleAt` 置 null、`reimportPrompted` 只 false→true 一次。
-7. **显示口径唯一实现** `ui/Format.kt`：数值与单位无空格、≥1GB 两位小数去尾零、<1GB 整数 MB、
+7. **显示口径唯一实现** `ui/Format.kt`：数值与单位**留一个空格**、≥1GB 两位小数去尾零、<1GB 整数 MB、
    金额去尾零、`null` → `—`。首页 / 通知 / 小组件共用，禁止各算一套。
 8. **计算口径唯一实现** `plan/PlanCalculator`（等级 / 日均 / 预测）与 `data/SnapshotStore.SnapshotRules`
    （快照 / 趋势）：UI 只消费结果，不重算偏差。
@@ -87,7 +86,7 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
     release / releaseLike 均为 `false`。
 11. **无前台服务**：刷新靠 alarm + WorkManager，通知用 `NotificationManager` + `setOngoing(true)`。
 12. **时钟只用注入**：生产代码除 `core/AppClock.kt` 外不得出现 `Instant.now()`。
-13. **N 系列不变量**（PLAN §15.2 N1–N17）：「默认跳过 / 不修改 / 拒绝删除 / 保留原样」的规则，
+13. **N 系列不变量**（PLAN §15.2 N1–N18）：「默认跳过 / 不修改 / 拒绝删除 / 保留原样」的规则，
     必须有执行前后的状态断言；断言不落在退出码或文案上。
 
 ## 6. 敏感信息规则
@@ -115,6 +114,7 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
 | 通知 / 设置跳转 | `notify.NotifyActionTest`、`ui.NotificationPromptTest` + 真机 `device.NotifyPermissionTest`、`device.SettingsEntryTest` |
 | 缓存开关 | `cache.RawCacheTest`；releaseLike 真机 `run-as` 断言文件不存在（N6） |
 | 构建 / 依赖 / 体积 | `assembleRelease` + `tools/check_size.sh`（阈值 6291456 字节） |
+| 本机 / 今日口径 | `local.LocalUsageRulesTest`、`local.LocalUsageWindowTest`、`local.LocalDailyUsageTest`、`local.LocalUsageReconcileTest`、`local.TodayUsageRulesTest`、`local.TodayLocalGapRulesTest`、`data.LocalUsageStoreTest`、`data.LocalDailyUsageStoreTest`、`data.TodayLocalGapStoreTest`、`ui.LocalUsageCardStateTest`、`ui.TodayLocalUsageHolderTest`、`ui.TodayUsageCaptionTest`、`ui.TrendSeriesTest`、`widget.WidgetModelTest`、`worker.CoordinatorGapSamplingTest` |
 
 提交前最小集：`$ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:testDebugUnitTest --rerun-tasks` 全绿，
 且 `git status` 里没有 `build/`、`evidence/`、`token_v2.json`、`.env`。
@@ -151,4 +151,4 @@ tools/check_size.sh                     # 体积门禁：0 通过 / 1 超限 / 2
 - 刷新：[docs/refresh-policy.md](docs/refresh-policy.md)｜界面：[docs/ui-spec.md](docs/ui-spec.md)
 - 协议：[docs/protocol.md](docs/protocol.md)｜脚本：[docs/tools.md](docs/tools.md)
 - 测试：[docs/testing.md](docs/testing.md)｜运维：[docs/operations.md](docs/operations.md)
-- 契约：[PLAN.md](PLAN.md)｜施工记录（只读）：[IMPLEMENTATION.md](IMPLEMENTATION.md)
+- 契约：[PLAN.md](PLAN.md)

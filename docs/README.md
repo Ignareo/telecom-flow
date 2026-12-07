@@ -18,8 +18,7 @@
 仓库根另有两份必读：[`../README.md`](../README.md)（GitHub 落地页：功能与快速开始）、
 [`../AGENTS.md`](../AGENTS.md)（AI 上手手册：写域、不变量、提交检查清单）。
 
-契约真源：**代码 + [`../PLAN.md`](../PLAN.md)**。`../IMPLEMENTATION.md` 是施工细节记录（4800+ 行），
-可用于查"某段为什么这么写"，但它不定义契约，与代码冲突时以代码 / PLAN 为准。
+契约真源：**代码 + [`../PLAN.md`](../PLAN.md)**。二者冲突时以代码为准，PLAN 随代码同批更新。
 
 ---
 
@@ -81,7 +80,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| [`../PLAN-2.md`](../PLAN-2.md) | 增量实施计划：新增「套餐名称 / 套餐流量总量 / 上月结转流量」三字段的显示（政企套餐），契约以 `PLAN.md` 为准，本文只描述怎么改 |
+| [`../PLAN-2.md`](../PLAN-2.md) | **未实施** · 增量实施计划：新增「套餐名称 / 套餐流量总量 / 上月结转流量」三字段的显示（政企套餐），契约以 `PLAN.md` 为准，本文只描述怎么改 |
 | [`../tools/research-account-fields.md`](../tools/research-account-fields.md) | 政企账户可读字段的只读探测记录（6 端点 / 8 次请求，未触发风控），PLAN-2 的事实来源 |
 | [`../tools/research-sms-login.md`](../tools/research-sms-login.md) | 短信验证码登录路线调研（已跑通，落地为 `get_token.py --sms`） |
 | [`../tools/research-m5.md`](../tools/research-m5.md) | M5（OriginOS 原子组件 / 负一屏）调研，含「事实 / 推断 / 未知」分级与待真机验证清单 |

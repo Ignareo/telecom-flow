@@ -23,7 +23,7 @@
 
 - **一屏看全**：「剩余通用流量」大字读数 + 月额度进度 + 今天已用 + 本月共 / 日均可用，全在首屏，不用滚动。
 - **三处同源**：桌面小组件（单 provider，默认 2×1，可拉到 4×1）、常驻通知、首页读同一份缓存、走同一套显示口径。
-- **每日用量折线图**：当月 1 日到今天，7 格可视区横向滑动，点选看当日数值，近 7 日 / 本月切换。
+- **每日用量折线图**：当月 1 日到今天，一天一格、7 格可视区横向滑动，点选看当日数值。
 - **本机读数对账**：把系统「使用情况访问」的本机流量与账单并排比对，差异 ≤ 50 MB 视为一致，不一致标出来源。
 - **刷新自己说了算**：15 / 30 / 60 分钟三档，夜间静默可关，失败退避 1× / 2× / 4×，手动刷新 30 秒防抖。
 - **隐私按最小化做**：token 只在电脑端产生，手机端 Keystore AES-GCM 存；无服务器、无统计、无推送、无广告 SDK。
@@ -62,7 +62,7 @@ python3 tools/get_token.py
 - 剩余通用流量：大字读数 + 月额度进度条 + 「更新于 N 分钟前」。
 - 用量拆解：今天已用、月额度已用百分比、本月共 / 日均可用。
 - 完整视图（默认折叠）：套餐总量、专用流量、专用语音、通用语音、欠费、余额、流量包明细。
-- 每日用量折线图：本月曲线 + 近 7 日视图，样本不足时不评估趋势。
+- 每日用量折线图：当月逐日曲线（可横向滑动、点选看数值），样本不足时不评估趋势。
 - 日均可用与月底预测：按自然月与分数化时间进度计算，落到「充裕 / 略快 / 偏快 / 已超量」四档。
 
 **三处展示**
@@ -110,7 +110,7 @@ python3 tools/get_token.py
 cd android && ./gradlew :app:assembleDebug && cd ..
 adb -s <serial> install -r android/app/build/outputs/apk/debug/app-debug.apk
 
-# 全量单测（413 个用例；真实网络探针默认跳过）
+# 全量单测（513 个用例；真实网络探针默认跳过）
 cd android && ./gradlew :app:testDebugUnitTest --rerun-tasks && cd ..
 
 # 发布构建 + 体积门禁（阈值 6,291,456 字节，超限即失败）
@@ -181,14 +181,14 @@ telecom-flow/
 
 ## 已验证
 
-以下数字来自一次完整的本地取证（2026-12-05），原始日志在 `evidence/release-prep/build/`（本地目录，不入库）。
+以下数字来自本地取证（v1.1.0 基线 2026-12-05 + v1.2.0 复验 2026-12-07），原始日志在 `evidence/release-prep/`（本地目录，不入库）。
 
 | 项 | 结果 | 证据 |
 |---|---|---|
-| 全量单测 | 413 tests / 0 failures / 1 skipped（31 个测试类）；唯一跳过的是真实网络探针 `RealApiProbeTest`，设计上默认 skip | `01-unit-tests.log` |
-| 发布构建 | `:app:assembleRelease` 成功，R8 + 资源裁剪生效；产物 `TelecomFlow-v1.1.0-release.apk`，4,911,290 字节（4.68 MiB） | `02-assemble-release.log`、`00-SUMMARY.md` |
-| 体积门禁 | `tools/check_size.sh` 退出码 0，阈值 6,291,456 字节，余量约 1.31 MiB | `03-check-size.log` |
-| 包信息 | `versionName 1.1.0` / `versionCode 4` / `minSdk 36` / `targetSdk 37` / 单 ABI `arm64-v8a` / 无 debuggable 标志 | `04-aapt2-badging.log` |
+| 全量单测 | 513 tests / 0 failures / 1 skipped（37 个测试类）；唯一跳过的是真实网络探针 `RealApiProbeTest`，设计上默认 skip | `01-unit-tests.log` |
+| 发布构建 | `:app:assembleRelease` 成功，R8 + 资源裁剪生效；产物 `TelecomFlow-v1.2.0-release.apk`，4,963,455 字节（4.73 MiB） | `02-assemble-release.log`、`00-SUMMARY.md` |
+| 体积门禁 | `tools/check_size.sh` 退出码 0，阈值 6,291,456 字节，余量 1,328,001 字节（约 1.27 MiB） | `03-check-size.log` |
+| 包信息 | `versionName 1.2.0` / `versionCode 5` / `minSdk 36` / `targetSdk 37` / 单 ABI `arm64-v8a` / 无 debuggable 标志 | `04-aapt2-badging.log` |
 | 未验证 | 真机 instrumentation（`connectedDebugAndroidTest`）本次无在线设备，只做了编译，未运行 | `06-compile-androidtest.log` |
 
 ## 数据来源与免责

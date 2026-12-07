@@ -3,7 +3,7 @@
 面向「把当前工作区发成 GitHub Release」的执行清单。逐项打钩，每项都给了**命令或证据路径**；
 命令里 `<repo>` 指仓库根，`$ANDROID_TOOLCHAIN_HOME` 是本机工具链目录（见 [AGENTS.md](../AGENTS.md) §3）。
 证据统一留 `evidence/release-prep/`（gitignore，不入库），**每次发布新建一个子目录**，
-本次基线是 `evidence/release-prep/build/`（01–08 日志 + `00-SUMMARY.md`）。
+当前包取证在 `evidence/release-1.2.0/`（`report.md` + 签名 APK），v1.1.0 历史基线在 `evidence/release-prep/`（01–08 日志 + `00-SUMMARY.md`）。
 
 > 本清单中的「实测值」来自 2026-12-05 的一次完整发布预演，可作为对账基准；
 > 版本号、体积、测试数会随代码变化，重跑后以新日志为准。
@@ -28,7 +28,7 @@
 - [ ] **全量单测**（必须 `--rerun-tasks`，否则命中缓存等于没跑）：
   ```bash
   $ANDROID_TOOLCHAIN_HOME/gw <repo>/android :app:testDebugUnitTest --rerun-tasks
-  # 基线：BUILD SUCCESSFUL，413 tests / 0 failures / 0 errors / 1 skipped
+  # 基线：BUILD SUCCESSFUL，513 tests / 0 failures / 0 errors / 1 skipped
   # skipped 唯一项：RealApiProbeTest#realQuery_matchesHomeFormatting（真实网络探针，设计上跳过）
   # 统计来源：android/app/build/test-results/testDebugUnitTest/*.xml（逐类汇总，不要只看控制台）
   ```
@@ -109,7 +109,7 @@
 
   ### 本次变更
   - 首页与设置页按原型重排（读数优先 + 平面区块 + 行式排版）
-  - 本机已用流量卡片、每日用量折线图（含近 7 日 / 本月切换）
+  - 本机已用流量卡片、每日用量折线图（当月逐日，可横向滑动、点选看数值）
 
   ### 安装
   - 系统要求：Android 16 及以上（minSdk 36），仅 arm64-v8a
@@ -129,7 +129,7 @@
   git grep -nE "1[3-9][0-9]{9}"
   # 允许清单：13800000000（测试/脚本占位符，17 行）
   #           18912345678（ShiftTest.kt 里连续数字合成的输入向量，1 行，非真实号码）
-  # 基线：全树 18 行命中，全部落在允许清单内
+  # 基线：判定口径是「有没有清单外的 11 位号码」，不写死命中行数
   # 注意：本清单与 .github/workflows/checks.yml 里也会出现这两个号码的字面量（允许清单引用），
   #       入库后命中行数会增加，同样落在允许清单内；判定口径是「有没有清单外的 11 位号码」，不是行数
   ```
@@ -175,7 +175,6 @@
   ```
 - [ ] **仓库公开内容审计（待用户决策，不在本清单内自行处理）**：
   - `PLAN-2.md`：套餐名 / 结转三字段的**未实施**增量计划（全仓无对应实现），公开会被误读成已发布能力。
-  - `IMPLEMENTATION.md`：约 4,830 行内部施工记录（含命令、评审过程、设备序列后 6 位）。
   - `PLAN.md`：契约真源，含中国电信接口地址与请求混淆细节。
   - 处理方式（继续公开 / 移入 `docs/archive/` / 私有化或 `git rm --cached` + gitignore）由用户拍板；
     本清单只登记「待决策」，不做删除或改写。
@@ -198,18 +197,22 @@
 - [ ] **android-ci.yml 未在 Actions 实跑**（checks.yml 已实跑通过，见 G 段；Android 单测 job 需自托管 runner）。
 - [ ] **Android 16（API 36）安装行为未实测**：本机基线设备是 Android 17（API 37）。
 
-## 证据索引（本次基线）
+## 证据索引
+
+当前包（v1.2.0）在前，历史基线（v1.1.0）在后；全部只指向本地 `evidence/`（gitignore，不入库）。
 
 | 项 | 路径 |
 |---|---|
-| 汇总（签名前构建） | `evidence/release-prep/build/00-SUMMARY.md` |
-| 全量单测（签名前构建，单测不受签名影响） | `evidence/release-prep/build/01-unit-tests.log`（413 / 0 / 1 skipped） |
-| assembleRelease | `evidence/release-prep/build/02-assemble-release.log` |
-| check_size | `evidence/release-prep/release-signed/05-check-size.log`（4,909,394 字节 / 4.68 MiB，余量 1,382,062，退出 0） |
-| aapt2 badging | `evidence/release-prep/release-signed/04-aapt2-badging.log` |
-| 签名证书 | `evidence/release-prep/release-signed/03-apksigner-verify.log`、`07-signature-scheme-matrix.log`（`CN=telecom-flow`，V2 + V3） |
-| 正式签名包摘要 | `evidence/release-prep/release-signed/00-SIGNED-SUMMARY.md`（4,909,394 B / sha256 0e98af…ade42） |
-| instrumentation 编译 | `evidence/release-prep/build/06-compile-androidtest.log` |
-| 体积构成 | `evidence/release-prep/build/07-apk-contents.log` |
-| SHA-256（签名前构建） | `evidence/release-prep/build/08-apk-sha256.log` |
-| 发布包文件改动 | `evidence/release-prep/release-pack.log` |
+| **v1.2.0 汇总（当前包）** | `evidence/release-1.2.0/report.md`（4,963,455 字节 / 4.73 MiB，余量 1,328,001 字节，513 tests / 0 failures / 0 errors / 1 skipped，37 类） |
+| **v1.2.0 正式签名包** | `evidence/release-1.2.0/TelecomFlow-v1.2.0-release.apk`（`CN=telecom-flow`，sha256 `4a6dc6b2…7d40`） |
+| v1.1.0 基线 · 汇总（签名前构建） | `evidence/release-prep/build/00-SUMMARY.md` |
+| v1.1.0 基线 · 全量单测 | `evidence/release-prep/build/01-unit-tests.log`（v1.1.0 当时的 **413** 例；当前 513 例见上方 v1.2.0 汇总） |
+| v1.1.0 基线 · assembleRelease | `evidence/release-prep/build/02-assemble-release.log` |
+| v1.1.0 基线 · check_size | `evidence/release-prep/release-signed/05-check-size.log`（4,909,394 字节 / 4.68 MiB，余量 1,382,062，退出 0） |
+| v1.1.0 基线 · aapt2 badging | `evidence/release-prep/release-signed/04-aapt2-badging.log` |
+| v1.1.0 基线 · 签名证书 | `evidence/release-prep/release-signed/03-apksigner-verify.log`、`07-signature-scheme-matrix.log`（`CN=telecom-flow`，V2 + V3） |
+| v1.1.0 基线 · 正式签名包摘要 | `evidence/release-prep/release-signed/00-SIGNED-SUMMARY.md`（4,909,394 B / sha256 0e98af…ade42） |
+| v1.1.0 基线 · instrumentation 编译 | `evidence/release-prep/build/06-compile-androidtest.log` |
+| v1.1.0 基线 · 体积构成 | `evidence/release-prep/build/07-apk-contents.log` |
+| v1.1.0 基线 · SHA-256（签名前构建） | `evidence/release-prep/build/08-apk-sha256.log` |
+| v1.1.0 基线 · 发布包文件改动 | `evidence/release-prep/release-pack.log` |
