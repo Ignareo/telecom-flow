@@ -50,6 +50,18 @@ object LocalUsageWindow {
     }
 
     /**
+     * 当天窗口：`[今天 00:00, endExclusive)`（「今天已用」补量段与静默期探针共用）。
+     *
+     * 防御：`endExclusive` 早于当天起点（时钟回拨）时退化为 0 长度窗口，
+     * 让调用方按「空桶 + 被开机完整覆盖」出真 0，不回退到上一天、不写负数窗口。
+     */
+    fun dayWindow(now: Instant, endExclusive: Instant = now, zone: ZoneId = CN_ZONE): Window {
+        val dayStart = now.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
+        val end = if (endExclusive.isBefore(dayStart)) dayStart else endExclusive
+        return Window(dayStart, end)
+    }
+
+    /**
      * 覆盖度：平台不承诺保留窗口（目标机实测 ≈ since-boot，不是 30 天），必须显式声明。
      *
      * - `coverageStart = max(windowStart, coveredFrom, bootAt)`：`coveredFrom` 来自 nsm 最早桶，

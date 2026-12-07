@@ -67,24 +67,6 @@ object SnapshotRules {
     }
 
     /**
-     * 今日已用（KB）：`当前月累计 - 当天首条快照的月累计`。
-     *
-     * 电信接口只给 `commonUsedKb`（月累计），没有 today 字段；当天快照是 first-of-day 不可变，
-     * 因此它与当前值的差就是「自当天首次采样以来」的增量，界面必须标注该口径。
-     * 无当天快照 / 当前值缺失 / 差值为负（跨套餐重置）→ null，界面显示「—」，禁止 0 兜底。
-     */
-    fun todayUsedKb(
-        snapshots: List<DailySnapshot>,
-        currentUsedKb: Long?,
-        today: LocalDate,
-    ): Long? {
-        if (currentUsedKb == null) return null
-        val baseline = snapshots.firstOrNull { it.date == today }?.commonUsedKb ?: return null
-        val delta = currentUsedKb - baseline
-        return if (delta >= 0L) delta else null
-    }
-
-    /**
      * 近 N 日每日用量（KB，相邻快照差）：供过去几日折线图使用，不做归一化。
      * 只保留日期连续且差值为正的日差；缺任一条件该点不产出（图上缺口，不填 0）。
      */

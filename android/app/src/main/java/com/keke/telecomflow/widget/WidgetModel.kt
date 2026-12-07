@@ -17,7 +17,7 @@ data class WidgetModel(
     val remainKb: Long?,
     /** 上次成功刷新时刻：null → 渲染「尚无数据」。 */
     val fetchedAt: Instant?,
-    /** 今日已用（KB）：`SnapshotRules.todayUsedKb()` 结果，null → 渲染 `—`，不是 0。 */
+    /** 今日已用（KB）：`TodayUsageRules.compose()` 结果，null → 渲染 `—`，不是 0。 */
     val todayUsedKb: Long?,
     /** 双列布局开关（`widgetShowToday`）；false → 单值布局（主值 + 更新时间，无标签）。 */
     val showTodayColumn: Boolean,

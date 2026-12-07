@@ -48,6 +48,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -83,6 +86,9 @@ import com.keke.telecomflow.local.LocalUsageRules
 import com.keke.telecomflow.local.LocalUsageWindow
 import com.keke.telecomflow.local.Reconcile
 import com.keke.telecomflow.local.ReconcileLevel
+import com.keke.telecomflow.local.TodayLocalUsage
+import com.keke.telecomflow.local.TodayUsage
+import com.keke.telecomflow.local.TodayUsageRules
 import com.keke.telecomflow.plan.ForecastState
 import com.keke.telecomflow.plan.PlanCalculator
 import com.keke.telecomflow.plan.PlanStatus
@@ -109,9 +115,10 @@ internal enum class ChartRange(val label: String, val days: Int) {
 /**
  * 首页（信息三层：读数 → 轨道 / 趋势 → 折叠区）。
  *
- * 顶部「今日已用」来自 [SnapshotRules.todayUsedKb]：接口只给月累计，没有 today 字段，
- * 因此口径是「当月累计 - 当天首条快照」，界面明确标注「自今日首次刷新起」，缺快照显示「—」，
- * 不用 0 兜底（PLAN §9 三态）。所有计算走 `PlanCalculator` / `SnapshotRules` 纯函数，
+ * 顶部「今日已用」来自 [TodayUsageRules.compose]，**纯本机口径**：主路径 = 本机 `[今天 00:00, now)`
+ * （探针前台实时读，纯内存、零落盘、零出网、5 s 超时、≤1 次/分钟）；本机读数不可用时才降级
+ * 「补量段 + 账单增量」→「仅账单增量」→ `—`。界面按来源标注口径（文案唯一出处 `ui/TodayUsageCaption.kt`），
+ * 不用 0 兜底（PLAN §9 三态）。所有计算走 `PlanCalculator` / `SnapshotRules` / `TodayUsageRules` 纯函数，
  * 所有格式化走 `ui/Format.kt`，本文件不重算偏差、不拼装数值单位。
  */
 @Composable
@@ -184,6 +191,30 @@ fun HomeScreen(
     // 相差 ≤ 设置阈值（默认 50MB）→ 视为相同并采信账单：整卡不渲染；只有差异 / 本机独有信息时才出现在首页
     val localCardVisibility = localUsageCardVisibility(localCardState)
 
+    // 「今天已用」口径唯一实现是 TodayUsageRules.compose：主路径 = 本机 [00:00, now) 实时读数，
+    // 本机不可用才降级「补量段 + 账单增量」→「仅账单增量」；UI 只消费结果，不相加、不判断
+    val today = now.atZone(CN_ZONE).toLocalDate()
+    val todayGap by graph.todayGapStore.stream().collectAsState(initial = null)
+    val firstOfToday = snapshots.firstOrNull { it.date == today }
+    val todayLocalHolder = remember(graph) { TodayLocalUsageHolder(graph.localUsageSampler) }
+    var liveTodayLocal by remember { mutableStateOf<TodayLocalUsage?>(null) }
+    // 探针**始终启动**（不再只在静默期），但仅前台 RESUMED 时读：后台不跑 binder。
+    // 每次结果直接覆盖（null 也覆盖）——旧读数（如早间缓存的 NO_USAGE_ACCESS）不得盖住新状态，
+    // 否则用户授权后不会自我纠正（Stage 2 NIT-3）。
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    LaunchedEffect(now, lifecycleState) {
+        if (lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
+            liveTodayLocal = todayLocalHolder.read(now)
+        }
+    }
+    val todayUsage = TodayUsageRules.compose(
+        currentUsedKb = summary?.commonUsedKb,
+        firstSnapshot = firstOfToday,
+        gap = todayGap,
+        live = liveTodayLocal,
+        now = now,
+    )
+
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -226,11 +257,8 @@ fun HomeScreen(
         item {
             HeroCard(
                 summary = summary,
-                todayUsedKb = SnapshotRules.todayUsedKb(
-                    snapshots = snapshots,
-                    currentUsedKb = summary?.commonUsedKb,
-                    today = now.atZone(CN_ZONE).toLocalDate(),
-                ),
+                todayUsage = todayUsage,
+                liveStatus = liveTodayLocal?.status,
                 status = status,
                 now = now,
                 darkTheme = darkTheme,
@@ -277,11 +305,6 @@ fun HomeScreen(
             TrendCard(
                 graph = graph,
                 summary = summary,
-                todayUsedKb = SnapshotRules.todayUsedKb(
-                    snapshots = snapshots,
-                    currentUsedKb = summary?.commonUsedKb,
-                    today = now.atZone(CN_ZONE).toLocalDate(),
-                ),
                 now = now,
             )
         }
@@ -370,7 +393,8 @@ private fun InfoTooltipIcon(tooltipText: String, contentDescription: String) {
 @Composable
 private fun HeroCard(
     summary: FlowSummary?,
-    todayUsedKb: Long?,
+    todayUsage: TodayUsage,
+    liveStatus: LocalUsageStatus?,
     status: PlanStatus?,
     now: Instant,
     darkTheme: Boolean,
@@ -440,14 +464,14 @@ private fun HeroCard(
                 color = colors.onSurfaceVariant,
             )
             Text(
-                text = todayUsedKb.flowText(),
+                text = todayUsage.usedKb.flowText(),
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.secondary,
             )
             Box(modifier = Modifier.padding(start = 4.dp)) {
                 InfoTooltipIcon(
-                    tooltipText = "自今日首次刷新起计算（接口仅提供月累计）",
+                    tooltipText = todayUsageCaption(todayUsage, liveStatus),
                     contentDescription = "今天已用口径说明",
                 )
             }
@@ -478,7 +502,6 @@ private fun HeroCard(
 private fun TrendCard(
     graph: AppGraph,
     summary: FlowSummary?,
-    todayUsedKb: Long?,
     now: Instant,
 ) {
     val snapshots by graph.snapshotStore.snapshots.collectAsState(initial = emptyList())

@@ -1,8 +1,6 @@
 package com.keke.telecomflow.widget
 
 import com.keke.telecomflow.core.Consts
-import com.keke.telecomflow.core.CN_ZONE
-import com.keke.telecomflow.data.SnapshotRules
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.data.model.ScheduleState
 import org.junit.Assert.assertEquals
@@ -62,20 +60,9 @@ class WidgetModelTest {
         assertEquals(now.minusSeconds(60), model.fetchedAt)
     }
 
-    @Test
-    fun noTodaySnapshot_todayUsedKbStaysNull_notZero() {
-        // 无当天快照：SnapshotRules 返回 null，模型原样携带 null（渲染层显示 —），禁止 0 兜底
-        val model = resolveWidgetModel(
-            summary = summary(),
-            settings = ScheduleState(),
-            todayUsedKb = SnapshotRules.todayUsedKb(
-                snapshots = emptyList(),
-                currentUsedKb = summary().commonUsedKb,
-                today = now.atZone(CN_ZONE).toLocalDate(),
-            ),
-        )
-        assertNull(model.todayUsedKb)
-    }
+    // 原 `noTodaySnapshot_todayUsedKbStaysNull_notZero` 已删除：形参传 null 再断言 null 是同义反复，
+    // 对 `resolveWidgetModel` 无区分度（该函数只做直传，不做 0 兜底）。「无当天快照 ⇒ null」的
+    // 可区分断言在 `TodayUsageRulesTest.a11_liveAbsent_localAbsent`（生产口径）+ `FormatTest`（null → 「—」）。
 
     @Test
     fun settingsNull_defaultsApply() {

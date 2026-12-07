@@ -10,13 +10,37 @@ import com.keke.telecomflow.core.CN_ZONE
 import com.keke.telecomflow.core.Consts
 import com.keke.telecomflow.data.model.LocalUsageSnapshot
 import com.keke.telecomflow.data.model.LocalUsageStatus
+import com.keke.telecomflow.data.serial.InstantIso8601Serializer
+import com.keke.telecomflow.data.serial.NullableInstantSerializer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+
+/**
+ * 当天本机读数：`[今天 00:00, endExclusive)`（PLAN §9 T-b 探针 / §8.1 补量段共用）。
+ *
+ * - `usedKb == null` ⇒ 不可得（未授权 / 不支持 / 读失败 / 跨开机点），**禁止 0 兜底**；
+ * - `complete = windowStart >= bootAt`：`false` 表示窗口跨开机点，读数偏低，不出数（与 R3 同源）；
+ * - **不落盘**：静默期探针只存在内存 holder 里，补量段由 `TodayLocalGap` 单独落键。
+ */
+@Serializable
+data class TodayLocalUsage(
+    @Serializable(with = InstantIso8601Serializer::class) val sampledAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class) val windowStart: Instant,
+    @Serializable(with = InstantIso8601Serializer::class) val windowEnd: Instant,
+    val usedKb: Long?,
+    @Serializable(with = NullableInstantSerializer::class) val coveredFrom: Instant?,
+    val coverageHours: Long,
+    val complete: Boolean,
+    val status: LocalUsageStatus,
+    val schemaVersion: Int = 1,
+)
 
 /**
  * 本机用量采样出口。**永不抛异常**：所有失败都映射成 [LocalUsageStatus]，
@@ -30,6 +54,15 @@ interface LocalUsageSampler {
      * 失败时返回空 map（调用方保留旧历史、UI 回退账单源），**永不抛**。
      */
     suspend fun sampleDaily(now: Instant): Map<LocalDate, Long?> = emptyMap()
+
+    /**
+     * 当天窗口采样：`[今天 00:00, endExclusive)`。
+     *
+     * 与 [sample] **共用同一套降级阶梯**（见 `NsmLocalUsageSampler.readWindow`），只是窗口更短、
+     * 超时用 `TODAY_LOCAL_SAMPLE_TIMEOUT`。`endExclusive == 今天 00:00` ⇒ 直接返回
+     * `EMPTY_WINDOW / 0 / complete = true`，**不发 binder**（`CancellationException` 仍上抛）。
+     */
+    suspend fun sampleToday(now: Instant, endExclusive: Instant = now): TodayLocalUsage
 }
 
 /**
@@ -40,11 +73,12 @@ interface LocalUsageSampler {
  *   `subscriberId = null` 是官方允许路径，语义 = 「所有移动网络合并」（双卡不可拆，禁止宣称单卡）；
  * - `usedKb = (rx + tx) / 1024`（上下行合并，与电信账单口径一致）；
  * - `queryDetails` 只取最早 `startTimeStamp` 作为 `coveredFrom`，**不落任何桶明细**；
- * - 整段 `Dispatchers.IO` + `withTimeout(Consts.LOCAL_USAGE_SAMPLE_TIMEOUT)`，超时按 `ERROR`。
+ * - 整段 `Dispatchers.IO` + `withTimeout(...)`，超时按 `ERROR`。
  *
- * 降级顺序（唯一闸门在 [UsageAccess]，探测不写状态）：
- * 无 appops → 不调 nsm（`NO_USAGE_ACCESS`）→ 调 nsm 抛 `SecurityException` → `NO_USAGE_ACCESS`
- * → 服务缺失 / `UnsupportedOperationException` → `UNSUPPORTED` → 其余异常 → `ERROR`。
+ * 降级顺序（唯一实现 [readWindow]，`sample` / `sampleToday` 都走它；唯一闸门在 [UsageAccess]，探测不写状态）：
+ * 0 长度窗口 → 不发 binder 直接 `EMPTY_WINDOW / 0` → 无 appops → 不调 nsm（`NO_USAGE_ACCESS`）
+ * → 调 nsm 抛 `SecurityException` → `NO_USAGE_ACCESS` → 服务缺失 / `UnsupportedOperationException`
+ * → `UNSUPPORTED` → 超时 / 其余异常 → `ERROR`。
  */
 class NsmLocalUsageSampler(
     context: Context,
@@ -56,27 +90,15 @@ class NsmLocalUsageSampler(
     override suspend fun sample(now: Instant): LocalUsageSnapshot {
         val window = LocalUsageWindow.windowOf(now)
         val bootAt = bootAt(now)
-        if (!UsageAccess.hasAccess(appContext)) {
-            return snapshot(now, window, bootAt, usedKb = null, coveredFrom = null, status = LocalUsageStatus.NO_USAGE_ACCESS)
-        }
-        return try {
-            withContext(Dispatchers.IO) {
-                withTimeout(Consts.LOCAL_USAGE_SAMPLE_TIMEOUT.toMillis()) {
-                    query(now, window, bootAt)
-                }
-            }
-        } catch (error: TimeoutCancellationException) {
-            snapshot(now, window, bootAt, null, null, LocalUsageStatus.ERROR)
-        } catch (error: CancellationException) {
-            throw error   // 父协程取消，不吞
-        } catch (error: SecurityException) {
-            // 授权在执行中被撤销的竞态（L9）：降级为未授权，不当作 ERROR
-            snapshot(now, window, bootAt, null, null, LocalUsageStatus.NO_USAGE_ACCESS)
-        } catch (error: UnsupportedOperationException) {
-            snapshot(now, window, bootAt, null, null, LocalUsageStatus.UNSUPPORTED)
-        } catch (error: Exception) {
-            snapshot(now, window, bootAt, null, null, LocalUsageStatus.ERROR)
-        }
+        val reading = readWindow(window, bootAt, Consts.LOCAL_USAGE_SAMPLE_TIMEOUT)
+        return snapshot(now, window, bootAt, reading)
+    }
+
+    override suspend fun sampleToday(now: Instant, endExclusive: Instant): TodayLocalUsage {
+        val window = LocalUsageWindow.dayWindow(now, endExclusive)
+        val bootAt = bootAt(now)
+        val reading = readWindow(window, bootAt, Consts.TODAY_LOCAL_SAMPLE_TIMEOUT)
+        return todayUsage(now, window, bootAt, reading)
     }
 
     /**
@@ -138,9 +160,46 @@ class NsmLocalUsageSampler(
         return totalBytes / 1024L
     }
 
-    private fun query(now: Instant, window: LocalUsageWindow.Window, bootAt: Instant): LocalUsageSnapshot {
+    /**
+     * 降级阶梯的**唯一实现**：`sample()` 与 `sampleToday()` 共用，禁止复制第二份。
+     *
+     * 0 长度窗口（`end == start`）是「真 0」：不发 binder，直接 `EMPTY_WINDOW / 0`。
+     */
+    private suspend fun readWindow(
+        window: LocalUsageWindow.Window,
+        bootAt: Instant,
+        timeout: Duration,
+    ): Reading {
+        if (!window.end.isAfter(window.start)) {
+            return Reading(usedKb = 0L, coveredFrom = window.start, status = LocalUsageStatus.EMPTY_WINDOW)
+        }
+        if (!UsageAccess.hasAccess(appContext)) {
+            return Reading(usedKb = null, coveredFrom = null, status = LocalUsageStatus.NO_USAGE_ACCESS)
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                withTimeout(timeout.toMillis()) {
+                    queryWindow(window, bootAt)
+                }
+            }
+        } catch (error: TimeoutCancellationException) {
+            Reading(null, null, LocalUsageStatus.ERROR)
+        } catch (error: CancellationException) {
+            throw error   // 父协程取消，不吞
+        } catch (error: SecurityException) {
+            // 授权在执行中被撤销的竞态（L9）：降级为未授权，不当作 ERROR
+            Reading(null, null, LocalUsageStatus.NO_USAGE_ACCESS)
+        } catch (error: UnsupportedOperationException) {
+            Reading(null, null, LocalUsageStatus.UNSUPPORTED)
+        } catch (error: Exception) {
+            Reading(null, null, LocalUsageStatus.ERROR)
+        }
+    }
+
+    /** 一次 summary 查询 + 空桶判定（不含异常降级，异常由 [readWindow] 统一收口）。 */
+    private fun queryWindow(window: LocalUsageWindow.Window, bootAt: Instant): Reading {
         val manager = appContext.getSystemService(NetworkStatsManager::class.java)
-            ?: return snapshot(now, window, bootAt, null, null, LocalUsageStatus.UNSUPPORTED)
+            ?: return Reading(null, null, LocalUsageStatus.UNSUPPORTED)
 
         val bucket = manager.querySummaryForDevice(
             Consts.NETWORK_TYPE_MOBILE_CELLULAR,
@@ -155,11 +214,11 @@ class NsmLocalUsageSampler(
         if (totalBytes <= 0L) {
             // 空桶：只有窗口被开机完整覆盖才是「真 0」，否则 null（不拿 0 冒充）
             val usedKb = if (window.start >= bootAt) 0L else null
-            return snapshot(now, window, bootAt, usedKb, coveredFrom, LocalUsageStatus.EMPTY_WINDOW)
+            return Reading(usedKb, coveredFrom, LocalUsageStatus.EMPTY_WINDOW)
         }
         // 不足 1KB 的边角不为 0：`usedKb == 0` 只允许出现在「窗口被开机完整覆盖」的空桶场景
         val usedKb = if (totalBytes < 1024L) 1L else totalBytes / 1024L
-        return snapshot(now, window, bootAt, usedKb, coveredFrom, LocalUsageStatus.OK)
+        return Reading(usedKb, coveredFrom, LocalUsageStatus.OK)
     }
 
     /** 最早桶起点：只读时间戳，不保留任何 bucket 明细（S8）。 */
@@ -198,23 +257,48 @@ class NsmLocalUsageSampler(
         const val TAG = "LocalUsageSampler"
     }
 
+    /** 一次窗口查询的读数（不含窗口元数据）：两个出口各取所需字段，阶梯只有一份。 */
+    private data class Reading(
+        val usedKb: Long?,
+        val coveredFrom: Instant?,
+        val status: LocalUsageStatus,
+    )
+
     private fun snapshot(
         now: Instant,
         window: LocalUsageWindow.Window,
         bootAt: Instant,
-        usedKb: Long?,
-        coveredFrom: Instant?,
-        status: LocalUsageStatus,
+        reading: Reading,
     ): LocalUsageSnapshot {
-        val coverage = LocalUsageWindow.coverage(window.start, coveredFrom, bootAt, now)
+        val coverage = LocalUsageWindow.coverage(window.start, reading.coveredFrom, bootAt, now)
         return LocalUsageSnapshot(
             sampledAt = now,
             windowStart = window.start,
             windowEnd = window.end,
-            usedKb = usedKb,
-            coveredFrom = coveredFrom,
+            usedKb = reading.usedKb,
+            coveredFrom = reading.coveredFrom,
             coverageHours = coverage.coverageHours,
-            status = status,
+            status = reading.status,
+        )
+    }
+
+    private fun todayUsage(
+        now: Instant,
+        window: LocalUsageWindow.Window,
+        bootAt: Instant,
+        reading: Reading,
+    ): TodayLocalUsage {
+        val coverage = LocalUsageWindow.coverage(window.start, reading.coveredFrom, bootAt, now)
+        return TodayLocalUsage(
+            sampledAt = now,
+            windowStart = window.start,
+            windowEnd = window.end,
+            usedKb = reading.usedKb,
+            coveredFrom = reading.coveredFrom,
+            coverageHours = coverage.coverageHours,
+            // 与 `LocalDailyUsage.aggregate` 的 R3 同源：窗口起点早于开机点 ⇒ 读数偏低，不出数
+            complete = window.start >= bootAt,
+            status = reading.status,
         )
     }
 }

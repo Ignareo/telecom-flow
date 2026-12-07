@@ -13,6 +13,7 @@ import com.keke.telecomflow.data.LocalDailyUsageStore
 import com.keke.telecomflow.data.LocalUsageStore
 import com.keke.telecomflow.data.ScheduleStateStore
 import com.keke.telecomflow.data.SnapshotStore
+import com.keke.telecomflow.data.TodayLocalGapStore
 import com.keke.telecomflow.data.authDataStore
 import com.keke.telecomflow.data.dailyDataStore
 import com.keke.telecomflow.data.flowDataStore
@@ -21,6 +22,7 @@ import com.keke.telecomflow.data.model.AuthCredential
 import com.keke.telecomflow.data.model.FlowSummary
 import com.keke.telecomflow.local.LocalUsageSampler
 import com.keke.telecomflow.local.NsmLocalUsageSampler
+import com.keke.telecomflow.local.recordTodayGapQuietly
 import com.keke.telecomflow.net.NetworkMonitor
 import com.keke.telecomflow.net.OkHttpTelecomApi
 import com.keke.telecomflow.widget.WidgetUpdater
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Duration
+import java.time.Instant
 
 /**
  * 手写容器：全部单例在这里装配，无 DI 框架（体积与可读性优先）。
@@ -67,6 +70,9 @@ class AppGraph(context: Context) {
 
     /** 本机每日用量（折线图回填）：键 `local_usage_daily_v1`，同样复用 `dailyDataStore`，不写 snapshotStore。 */
     val localDailyUsageStore: LocalDailyUsageStore = LocalDailyUsageStore(appContext.dailyDataStore)
+
+    /** 「今天已用」补量段：键 `local_today_gap_v1`，同一个 `dailyDataStore`，不新增 preferences_pb。 */
+    val todayGapStore: TodayLocalGapStore = TodayLocalGapStore(appContext.dailyDataStore)
 
     /** debug 原始响应旁路（PLAN §8 / §16.1 / §16.3 / N6）：release/releaseLike 关闭，不参与渲染。 */
     val rawCache: RawCache = RawCache(File(appContext.cacheDir, "last_raw.json"), BuildConfig.RAW_CACHE_ENABLED)
@@ -120,7 +126,26 @@ class AppGraph(context: Context) {
                 if (daily.isNotEmpty()) {
                     localDailyUsageStore.record(daily, now)
                 }
+                // 补量段（`local_today_gap_v1`）：只在「本日首条快照」上采一次，同日零写零 binder；
+                // 自身异常边界与 recordLocalUsageQuietly 同构（CancellationException 上抛，其余只记日志）
+                appendTodayGapQuietly(now)
             },
+        )
+    }
+
+    /**
+     * 写序④ 的补量段接线：只做依赖读取 + 转发，判据与落盘**唯一实现**在
+     * `local/TodayLocalGap.kt:recordTodayGapQuietly`（纯可测，不依赖 `Context`）。
+     *
+     * 不新增写点优先级、不改任何写序：异常在转发函数内部收口，`RunReport` 不受影响（N15）。
+     */
+    private suspend fun appendTodayGapQuietly(now: Instant) {
+        recordTodayGapQuietly(
+            now = now,
+            readSnapshots = { snapshotStore.read() },
+            readStored = { todayGapStore.read() },
+            sampleToday = { endExclusive -> localUsageSampler.sampleToday(now, endExclusive) },
+            record = { gap -> todayGapStore.record(gap) },
         )
     }
 

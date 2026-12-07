@@ -29,7 +29,6 @@ import com.keke.telecomflow.MainActivity
 import com.keke.telecomflow.R
 import com.keke.telecomflow.TelecomFlowApp
 import com.keke.telecomflow.core.CN_ZONE
-import com.keke.telecomflow.data.SnapshotRules
 import com.keke.telecomflow.ui.agoText
 import com.keke.telecomflow.ui.flowText
 import com.keke.telecomflow.ui.gbText
@@ -54,12 +53,12 @@ class FlowWidget : GlanceAppWidget() {
         val summary = runCatching { graph.flowStore.read() }.getOrNull()
         // 外观镜像只读 `state`（不触发 `load()` 的启动恢复）：显示用途，缺省走 WidgetModel 默认值
         val settings = runCatching { graph.scheduleStore.state.firstOrNull() }.getOrNull()
-        val snapshots = runCatching { graph.snapshotStore.read() }.getOrDefault(emptyList())
         val now = graph.clock.now()
-        // 今日已用 = 当月累计 − 当天首条快照（口径唯一实现 SnapshotRules，组件不重算）
-        val todayUsedKb = summary?.let {
-            SnapshotRules.todayUsedKb(snapshots, it.commonUsedKb, now.atZone(CN_ZONE).toLocalDate())
-        }
+        // 今日已用与首页**同一口径（纯本机）**，但组件不做 binder 查询：读 local_usage_daily_v1[今天]，
+        // 该值每次成功刷新时由 sampleDaily 更新 → 新鲜度 = footer 的「更新时间」；缺值 → 「—」（L4）
+        val today = now.atZone(CN_ZONE).toLocalDate()
+        val localDaily = runCatching { graph.localDailyUsageStore.read() }.getOrDefault(emptyMap())
+        val todayUsedKb = localDaily[today]
         provideContent {
             FlowWidgetContent(resolveWidgetModel(summary, settings, todayUsedKb), now)
         }

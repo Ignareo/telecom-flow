@@ -297,32 +297,7 @@ class SnapshotStoreTest {
         return SnapshotStore(dataStore = dataStore)
     }
 
-    // ---- 今日读数与折线图派生（首页新口径） ----
-
-    @Test
-    fun todayUsedKb_noSnapshotToday_returnsNull() {
-        val yesterday = snap(date = day.minusDays(1), used = 7_000_000L)
-        assertEquals(null, SnapshotRules.todayUsedKb(listOf(yesterday), 7_500_000L, day))
-    }
-
-    @Test
-    fun todayUsedKb_diffFromTodayBaseline() {
-        val today = snap(date = day, used = 7_000_000L)
-        assertEquals(500_000L, SnapshotRules.todayUsedKb(listOf(today), 7_500_000L, day))
-    }
-
-    @Test
-    fun todayUsedKb_currentMissing_returnsNull() {
-        val today = snap(date = day, used = 7_000_000L)
-        assertEquals(null, SnapshotRules.todayUsedKb(listOf(today), null, day))
-    }
-
-    @Test
-    fun todayUsedKb_negativeDelta_returnsNull() {
-        // 套餐重置 / 补卡：累计回退，不显示负数，也不当 0
-        val today = snap(date = day, used = 9_000_000L)
-        assertEquals(null, SnapshotRules.todayUsedKb(listOf(today), 8_000_000L, day))
-    }
+    // ---- 折线图派生（今日读数已迁至 TodayUsageRules，本类不再有 todayUsedKb 用例） ----
 
     @Test
     fun dailyUsageKb_continuousDays_onlyPositiveDeltas() {

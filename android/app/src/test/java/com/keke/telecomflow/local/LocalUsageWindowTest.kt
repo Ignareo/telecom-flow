@@ -132,4 +132,55 @@ class LocalUsageWindowTest {
         // 时钟异常防御：hoursBetween 负数按 0，不产生负时长
         assertEquals(0L, LocalUsageWindow.hoursBetween(now, decStart))
     }
+
+    // ---- dayWindow：`[今天 00:00, endExclusive)`（「今天已用」补量段 / 静默期探针共用） ----
+
+    @Test
+    fun dayWindow_endExclusiveEqualsMidnight_isZeroLength() {
+        // 00:00 整点：`[00:00, 00:00)` 是 0 长度窗口（既不是负窗口，也不是「整天」）
+        val midnight = Instant.parse("2026-12-04T00:00:00+08:00")
+        val window = LocalUsageWindow.dayWindow(now, endExclusive = midnight)
+        assertEquals(midnight, window.start)
+        assertEquals(midnight, window.end)
+        assertEquals(0L, java.time.Duration.between(window.start, window.end).seconds)
+    }
+
+    @Test
+    fun dayWindow_defaultEndExclusive_isNow() {
+        val window = LocalUsageWindow.dayWindow(now)
+        assertEquals(Instant.parse("2026-12-04T00:00:00+08:00"), window.start)
+        assertEquals(now, window.end)
+    }
+
+    @Test
+    fun dayWindow_acrossMonthBoundary_startsAtFirstMinuteOfThatDay() {
+        // 跨月：5 月 1 日的窗口起点必须是 05-01 00:00 北京时间，不得吃到 4 月尾巴
+        val mayFirst = Instant.parse("2026-05-01T09:00:00+08:00")
+        val firstSnapshotAt = Instant.parse("2026-05-01T01:30:00+08:00")
+        val window = LocalUsageWindow.dayWindow(mayFirst, endExclusive = firstSnapshotAt)
+        assertEquals(Instant.parse("2026-05-01T00:00:00+08:00"), window.start)
+        assertEquals(Instant.parse("2026-04-30T16:00:00Z"), window.start)   // 同一时刻的 UTC 表示
+        assertEquals(firstSnapshotAt, window.end)
+        assertEquals(5_400L, java.time.Duration.between(window.start, window.end).seconds)
+    }
+
+    @Test
+    fun dayWindow_endExclusiveInFuture_keepsItWithoutClampingToNow() {
+        // 未来端点（时钟漂移 / 跨日边界）：窗口按入参构造，不由 `now` 夹取——
+        // 「不出未来读数」由调用方（`recordTodayGap` 的 f.at > now 守卫 / compose 的 SNAPSHOT_IN_FUTURE）负责
+        val tomorrow = Instant.parse("2026-12-05T00:00:00+08:00")
+        val window = LocalUsageWindow.dayWindow(now, endExclusive = tomorrow)
+        assertEquals(Instant.parse("2026-12-04T00:00:00+08:00"), window.start)
+        assertEquals(tomorrow, window.end)
+    }
+
+    @Test
+    fun dayWindow_endExclusiveBeforeDayStart_clampsToZeroLength() {
+        // 防御分支：入参端点早于当天起点（例如补量段拿到比 00:00 更早的 `f.at`）→ 塌成 0 长度窗口，
+        // 采样器据此返回「真 0 / 未发 binder」，而不是构造负窗口去查 nsm
+        val beforeMidnight = Instant.parse("2026-12-03T23:00:00+08:00")
+        val window = LocalUsageWindow.dayWindow(now, endExclusive = beforeMidnight)
+        assertEquals(Instant.parse("2026-12-04T00:00:00+08:00"), window.start)
+        assertEquals(window.start, window.end)
+    }
 }

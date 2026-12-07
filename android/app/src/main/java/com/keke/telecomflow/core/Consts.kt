@@ -65,6 +65,14 @@ object Consts {
     /** 存值超过该小时数未更新 → `displayable == Stale`（读数中断，但旧值仍展示）。 */
     const val LOCAL_USAGE_STALE_HOURS: Long = 24L
 
+    // 「今天已用」补量段（PLAN §8.1 / §9 / §11.1）
+    /** 当天窗口 `[00:00, endExclusive)` 单次采样的整段超时：按需探针路径，比月度采样更短。 */
+    val TODAY_LOCAL_SAMPLE_TIMEOUT: Duration = Duration.ofSeconds(5)
+    /** 首页探针最小刷新间隔（毫秒）：30s 重绘 tick 不会变成 30s 一次 binder。 */
+    const val TODAY_LOCAL_MIN_REFRESH_MS: Long = 60_000L
+    /** 补量段端点匹配的尾部容忍：`gapEnd` 与当天首条快照 `at` 之差超过它即判 `GAP_STALE`。 */
+    val TODAY_GAP_TAIL_TOLERANCE: Duration = Duration.ofSeconds(60)
+
     // 体积门禁
     const val APK_LIMIT_BYTES: Long = 6L * 1024L * 1024L   // 6291456
 }

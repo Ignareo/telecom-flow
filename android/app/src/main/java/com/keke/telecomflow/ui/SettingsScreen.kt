@@ -149,7 +149,7 @@ fun SettingsScreen(
             opacityPct = state.widgetOpacityPct,
             onChange = onWidgetOpacityChange,
         )
-        SettingRow(name = "显示今日用量", desc = "副列显示今天已用（自今日首次刷新起）") {
+        SettingRow(name = "显示今日用量", desc = "副列显示今天已用（本机口径，随刷新更新）") {
             Switch(checked = state.widgetShowToday, onCheckedChange = onWidgetShowTodayToggle)
         }
         SettingRow(name = "显示刷新按钮", desc = "关闭后整卡点击都是打开 App") {
