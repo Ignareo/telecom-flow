@@ -683,6 +683,9 @@ data class LocalUsageSnapshot(
   与 `snapshots` 键互不影响；值损坏按 `null` 处理，不清其它键。逐日用量另落同文件的
   `local_usage_daily_v1`（JSON `{"yyyy-MM-dd": kb}`，只保留「上月 + 本月」≤62 条，损坏按空 map），
   **不写 `snapshotStore`**（合成快照会踩 first-of-day / 跨月 Reset / 换套餐 Reset，并污染小组件「今日已用」）。
+  补量段另落同文件的 `local_today_gap_v1`（单值 JSON：`date` / `gapStart` / `gapEnd` / `usedKb` / `status` / `sampledAt` / `schemaVersion`），
+  记「当天 00:00 → 当天首条快照 `at`」的本机移动流量；只落**完整可读**的值（`usedKb == null` 或窗口跨开机点 → 零写、不落偏低的数），
+  `(date, gapEnd)` 已存在时**零写**（同日不重采）。跨日旧值不删除，由 `TodayLocalGapRules.matchesDay` 判死。
 - **逐日口径（折线图，v2.2）**：本机逐日值用**逐日单独** `querySummaryForDevice(当日 00:00, 次日 00:00)` 取，
   不解析 `queryDetails` 的桶求和（同 dump 并存 3600s/7200s 两种桶，逐条相加会重复计数）；
   只有 `dayStart >= bootAt`（日窗口完全在开机之后）才产出值，更早或跨开机点 → `null`（不写 0）。
@@ -695,9 +698,9 @@ data class LocalUsageSnapshot(
 
 **首页**（信息三层：读数 → 轨道 / 趋势 → 折叠区）
 
-- 首屏读数：`剩余通用流量`（60 级字号，取 `commonBalanceKb`，`null` → `—`）+ 状态标签（`PlanCalculator.statusLabel` + `statusColorArgb`，颜色只是辅助）+ 更新时间（`agoText`）；紧跟 `今日已用`（40 级，琥珀色）与同行右端的已用占比 `pctText()`（30 级）。底部一行元信息：套餐总量 + `PlanCalculator.allowanceLine()`。**接口没有 today 字段**，今日读数口径为 `SnapshotRules.todayUsedKb()` = 当月累计 `commonUsedKb` − 当天首条快照 `commonUsedKb`，界面必须标注「自今日首次刷新起 · 接口仅提供月累计」；无当天快照 / 当前值缺失 / 差值为负 → `—`，禁止 0 兜底。
+- 首屏读数：`剩余通用流量`（60 级字号，取 `commonBalanceKb`，`null` → `—`）+ 状态标签（`PlanCalculator.statusLabel` + `statusColorArgb`，颜色只是辅助）+ 更新时间（`agoText`）；紧跟 `今日已用`（40 级，琥珀色）与同行右端的已用占比 `pctText()`（30 级）。底部一行元信息：套餐总量 + `PlanCalculator.allowanceLine()`。**接口没有 today 字段**，今日读数口径唯一实现是 `TodayUsageRules.compose()`（`local/TodayUsage.kt`，纯函数），分两支：**当天已有首条快照** → `本机[今天00:00, 首条快照.at) + (当月累计 − 首条快照的月累计)`，来源标 `GAP_PLUS_BILL`；**当天还没有首条快照**（00:00–07:00 静默期）→ 直接显示本机 `[今天00:00, now)`，来源标 `LOCAL_WINDOW`，此时由首页按需实时读本机用量（纯内存缓存 ≤1 次/分钟、超时 5 s、零落盘、零出网，不经过闸门与写序）。界面按来源标注口径（`GAP_PLUS_BILL` → 「含今日 00:00 起本机补量 · 双卡合并」；`BILL_DELTA` → 「自今日首次刷新起 · 接口仅提供月累计」；`LOCAL_WINDOW` → 「本机实时读数 · 账单未刷新」）。无首条快照且本机读数不可得（未授权 / 跨开机点 / 读失败）/ 当前值缺失 / 差值为负（套餐重置）→ `—`，禁止 0 兜底。
 - **不画进度条**（用户 v1.7 明确要求）：首屏没有横向轨道 / 环形进度，`timeProgress` / `exhaustProgress` 作为计算层 API 保留但当前无 UI 消费点。
-- 每日用量折线图：Y 轴（宽度按最宽标签自适应、上限 40dp；1.5dp 竖轴 + `0 / max/2 / max` 三档**纯数字**刻度 `7 / 3.2 / 0`（无单位）+ 3 条淡网格线）+ 绘图区当月 1 日至今、一天一格、可视 7 格横向可滑动（**无「近 7 日 / 本月」切换**）；日期标签在基线下方；点位 = `LocalDailyUsage.merge(账单差分, 本机逐日)`：同一天两者都有取账单差分，账单缺该日取本机逐日（`local_usage_daily_v1`），都缺不产点（不补 0）；本机逐日只覆盖开机之后（`dayStart >= bootAt`），来源交界与断档日不连线。账单差分来自 `SnapshotRules.dailyUsageKb(snapshots, days)`（日期不连续或差值 ≤ 0 不产出）。纯 Canvas 自绘，不新增依赖。快照不足显示引导文案 + `PlanCalculator.trendText(trend.level)`。
+- 每日用量折线图：Y 轴（宽度按最宽标签自适应、上限 40dp；1.5dp 竖轴 + `0 / max/2 / max` 三档**纯数字**刻度 `7 / 3.2 / 0`（无单位）+ 3 条淡网格线）+ 绘图区当月 1 日至今、一天一格、可视 7 格横向可滑动（**无「近 7 日 / 本月」切换**）；日期标签在基线下方；点位 = `LocalDailyUsage.merge(账单差分, 本机逐日)`：同一天两者都有取账单差分，账单缺该日取本机逐日（`local_usage_daily_v1`），都缺不产点（不补 0）；本机逐日只覆盖开机之后（`dayStart >= bootAt`），连续日统一主色连线，仅断档日不连线（本机读数以空心点与说明文字区分）。账单差分来自 `SnapshotRules.dailyUsageKb(snapshots, days)`（日期不连续或差值 ≤ 0 不产出）。纯 Canvas 自绘，不新增依赖。快照不足显示引导文案 + `PlanCalculator.trendText(trend.level)`。
 - 告警行（原型 `.alert`）：一行文案取 `PlanCalculator.alertText(forecast, daysInMonth, now)`，珊瑚左边条 + 7% 淡底 + 右圆角；有预计用尽日时条为珊瑚色，否则中性。不单独占一张卡。
 - **无卡片容器**（原型定稿）：读数 / 趋势 / 告警 / 折叠区全部为平面区块，区块间细线分隔；手动刷新与主题切换在顶部栏（账期文字 + 图标按钮），首页不放操作大按钮。
 - 折叠区（默认全收起，欠费不露，原型 `.fold` / `.kv`）：顶部细线 + 标题行 + chevron；展开为**两列 kv 网格**（上标签弱化小字、下数值等宽加粗）：**当前欠费**（`arrearYuan`，警示色）、**剩余 / 已用通用语音**（`voiceGeneral*`）、**账户余额**（`balanceYuan`）、**短信剩余**（无节点 → 「运营商未提供」，txt 样式）、**套餐总量**（`totalAmountTotalKb`）、**专用流量**（`Format.specialFlowText`，两者齐全才给「已用 / 剩余」否则 `—`）、**专用语音剩余**、**号码**（全宽，`Format.maskPhone` 脱敏：前 3 后 4，中间 ` ···· `）。数值未知一律 `—`，全部走 `ui/Format.kt`。
@@ -729,7 +732,7 @@ data class LocalUsageSnapshot(
 外观设置落在 `ScheduleState` 尾部镜像字段（设置页「小组件」区，变更后立即触发 `WidgetUpdater.updateAll()` 重绘，不等下个刷新周期；调度与 alarm 全程不受影响）：
 
 - **卡片透明度** `widgetOpacityPct`：连续滑杆 0–100，默认 85（`Consts.WIDGET_DEFAULT_OPACITY_PCT`）。只作用于卡片底色 `#101418` 的 alpha，文字与图标恒全不透明；无下限钳制，浅色壁纸上的可读性风险由设置行描述提示。
-- **显示今日用量** `widgetShowToday`（默认开）：开 → 双列布局，左列「剩余」标签 + 主值 + 更新时间，右列「今日已用」标签 + 值（琥珀 `#F9A825`，与首页语义色同源）。今日值口径 = `SnapshotRules.todayUsedKb()`（当月累计 − 当天首条快照），无当天快照 / 当前值缺失 / 差值为负 → `—`，**禁止 0 兜底**；关 → 退回单值布局（主值 + 更新时间，无标签）。
+- **显示今日用量** `widgetShowToday`（默认开）：开 → 双列布局，左列「剩余」标签 + 主值 + 更新时间，右列「今日已用」标签 + 值（琥珀 `#F9A825`，与首页语义色同源）。今日值口径 = `TodayUsageRules.compose()`（与首页同源）：有当天首条快照时为本机补量段 + 账单增量，无当天快照 / 当前值缺失 / 差值为负 → `—`，**禁止 0 兜底**；组件不接本机实时探针（静默期无当天快照时为 `—`，用户点组件刷新键走 `MANUAL` 成功后即有值）；关 → 退回单值布局（主值 + 更新时间，无标签）。
 - **显示刷新按钮** `widgetShowRefresh`（默认开）：关 → 不渲染图标，信息区即全部可点区域。
 - 组件可读字段约束修订：组件**不出网**、不读调度时间戳 / 闸门字段；外观镜像字段（`widget*`）与今日口径输入（`SnapshotStore.read()`）允许只读访问。
 
@@ -764,7 +767,23 @@ remainDays  = D - elapsedDays
 ```
 输入齐全性（与 §8 一致）：`commonBalanceKb` / `commonUsedKb` 任一为 `null` 时**不算日均、不算预测**，UI 显示「—」，不把 null 当 0。
 
-**今日已用（接口无字段，快照派生）**：`SnapshotRules.todayUsedKb(snapshots, currentUsedKb, today)` = `currentUsedKb - snapshots[date == today].commonUsedKb`；当日快照是 first-of-day 不可变，故口径是「自当日首次采样以来」。无当日快照 / 当前值缺失 / 差值为负（套餐重置）→ `null` → UI `—`。日用量折线点由 `SnapshotRules.dailyUsageKb(snapshots, days)` 给出（相邻快照差，正值且日期连续才产出）。两者都是纯函数，UI 不自行相减。轨道的今天 / 预计用尽位置由 `PlanCalculator.timeProgress` / `exhaustProgress` 给出。
+**今日已用（接口无字段，本机补量 + 快照派生）**：唯一实现是 `TodayUsageRules.compose(currentUsedKb, firstSnapshot, gap, live, now)`（纯函数，UI 只消费结果，不相加、不判断）：
+- **当天有首条快照**（first-of-day 不可变）：`usedKb = gap.usedKb + (currentUsedKb − first.commonUsedKb)`，来源 `GAP_PLUS_BILL`；`gap` 是 `local_today_gap_v1` 里「本机 [今天00:00, first.at)」的补量段（首条快照写入的同一次 run 内采一次，缺失时由后续成功 run 补齐一次；`gapEnd` 与 `first.at` 毫秒截断后相差 ≤ 60 s 才算匹配，否则按 `GAP_STALE` 只用账单增量）；
+- **当天无首条快照**（00:00–07:00 静默期）：`usedKb` = 本机 `[今天00:00, now)`，来源 `LOCAL_WINDOW`；本机读数由首页按需实时读（纯内存、零落盘、零出网、5 s 超时、≤1 次/分钟），**不进入 `Skip` 路径、不新增写点**；
+- **守卫（判定顺序固定）**：当前值缺失 → `NO_CURRENT`；账单增量 < 0（套餐重置）→ `BILL_DELTA_NEGATIVE`；首条快照时刻在未来（时钟漂移）→ `SNAPSHOT_IN_FUTURE`（只用账单增量）；组合值 > 当月累计 → 钳到当月累计（`CLAMPED_TO_MONTH`，今日已用不可能超过月累计）；任一段不可得 → 该段不参与、**不写 0**。
+
+日用量折线点仍由 `SnapshotRules.dailyUsageKb(snapshots, days)` 给出（相邻快照差，正值且日期连续才产出）；`SnapshotRules.todayUsedKb()` 保留为内部退化分支，**只允许 `TodayUsageRules` 调用**，首页 / 小组件不得直接调用。轨道的今天 / 预计用尽位置由 `PlanCalculator.timeProgress` / `exhaustProgress` 给出。
+
+**已知限制（今日已用口径）**
+
+| # | 限制 | 方向与量级 | 规避 / 说明 |
+|---|---|---|---|
+| L1 | 两段口径不同：本机段含免流 / 定向流量、双卡合并；账单段是电信侧单卡通用流量 | 本机段**偏高**；7 天实测本机月比账单月 **+0.2036%**（+23884 KiB / 11732274 KiB） | 只作为「覆盖 00:00 起的近似当日用量」，不宣称与账单同口径；月累计不变（仍取 `commonUsedKb`） |
+| L2 | 组合值是两段相加，账单段相对本机段存在结算 / 采样时差 | 单次对照组合值比本机整日值 **+1.6%**（320.16 MiB vs 315.09 MiB，含区间反推假设） | 单次观测不作保证；组合值 > 当月累计时按守卫钳制 |
+| L3 | 重启截断：`dayStart < bootAt` 时本机段不可读 | 本机段**偏低**（可能整段丢失） | 不落偏低的数（`complete == false` → 零写 / 静默期 `—`）；与 §9 的 R3 同源 |
+| L4 | 桌面小组件不接实时探针 | 静默期无当天快照时组件显示 `—` | 组件点击刷新键（`MANUAL`）成功后即有值；首页始终可见 |
+| L5 | 「首条快照」时刻由系统冻结决定（目标机实测 07:53:40，而非 07:00） | 补量段因此**更长**，不等于错误 | 口径按「首条快照」而非「07:00」定义，避免与调度实现耦合 |
+| L6 | 免流 / 定向流量无法从 `NetworkStatsManager` 拆分 | 本机段含这部分流量 | 与既有「本机已用（双卡合并）」卡片同源，口径一致 |
 
 `totalAmount*`（§8 的 `totalAmountUsedKb` / `totalAmountBalanceKb` / `totalAmountOverKb`）只用于总量展示与 `DailySnapshot.totalAmountUsedKb`，**不参与**日均与预测——后两者只用 `common*`。`elapsedDays` 必须是分数：整数口径下月末最后一天 00:00 起时间进度恒 100%、偏差永远 ≤ 0，剩 10 MB 也判「充裕」；月初 1 日又会因 `/1` 剧烈失真。
 
@@ -937,6 +956,7 @@ afterToday  = daysInMonth - today.dayOfMonth    // 只算今天之后的整天�
 | N15 | 本机采样失败**不改变** `RunReport.Success` 与成功路径写序（`lastSuccessAt` / `FlowSummary` / 日快照照常写）；`Skip` / `X201` / `HttpError` / `ParseError` 分支**不采样、不写**本机键 | 单测：`CoordinatorFlowTest` 注入抛异常的采样 → `RunReport.Success` 且 `flow` 已写、本机未写；防抖 `Skip` 与 `HttpError` 下采样调用计数为 0；真机：失败响应后 `local_usage_v1` 字节不变、调度三字段按既有规则变化 |
 | N16 | 跨月**不重用**上月本机值、不写 0、不删除旧 key | 单测：`LocalUsageRules.displayable` 对 `windowStart != monthStart(now)` 返回 `OtherMonth`；`LocalUsageCardStateTest` 断言该场景为 `Unavailable(OTHER_MONTH)`；`LocalUsageRulesTest` 断言无权限读数不删除跨月旧值 |
 | N17 | 覆盖不足时**不宣称整月数据**：必须同时给出「实际可读时长」与「本月已过时长」 | 单测：`LocalUsageWindowTest` 断言 `lostHours` 三档（0 / 3 / 无桶）与 `coverageHours`；`LocalUsageCardStateTest` 断言 `coverageLostHours > 2` 时卡片进入「近 N 天」分支；真机：重启设备后 `lostHours` 变大，首页出现覆盖不足文案 |
+| N18 | 「今天已用」补量段（`local_today_gap_v1`）的四条拦截规则都**零写**：① 读数不可信（`usedKb == null` / `NO_USAGE_ACCESS` / `ERROR` / `UNSUPPORTED`）→ `Kept`；② 窗口跨开机点（`complete == false`）→ `Kept`；③ 同日同端点已有值 → `Kept`（不重采）；④ `Skip` / `X201` / `HttpError` / `ParseError` 分支**不采样**；另：首页静默期实时探针**无写入者**（打开首页不改变 `daily.preferences_pb` 字节） | 单测：`TodayLocalGapRulesTest` 断言 `decide` 对 ①②③ 四类输入返回 `Kept`；`TodayLocalGapStoreTest` 用真实 `PreferenceDataStoreFactory`（临时目录）断言 `Kept` 后 `daily.preferences_pb` **字节不变**、`Recorded` 后等值读回；`CoordinatorGapSamplingTest` 断言 `Skip(QUIET_HOURS)` / `HttpError` 下 gap 采样计数为 0、gap 采样抛异常时 `RunReport.Success` 与写序不变（N15 同款）；真机：静默期内用 `BOOT` / `RESUME_UNLOCK` 触发后被闸门拦截，`run-as` 读 `daily.preferences_pb`，`local_today_gap_v1` 键不存在或字节不变；打开首页前后 `sha256(daily.preferences_pb)` 相同 |
 
 ### 15.3 真机验收环境
 - 目标机：vivo `V2609A` / Android 17（SDK 37），§4.4 的 getprop 输出留存于 `tools/fixtures/device-baseline.txt`；`ro.vivo.os.version` 实测 `17.0`（与「OriginOS 7.x」的预期偏差见 §4.4，不改判据）。
@@ -1061,6 +1081,7 @@ android {
 | v1.6 | ① `userAgent` 限可见 ASCII `0x20–0x7E`，非法即回落默认值；请求构造侧同样兜底且异常不穿透 `query()`（§5.5）。② 导入三步写序收口 `AppGraph.importCredential()`（`NonCancellable`）；`ScheduleState` 新增 `notificationPermissionAsked`；进程内恢复标志在有效导入后失效（§7.8、§8）。③ 通知权限申请唯一条件与 id `1001`/`1002` 撤销规则（§7.6）。④ 重排唯一收口点改为 `RefreshCoordinator.runOnce()` 的 `finally`；接收器两段预算 7000 / 2000 ms（§7.2）。⑤ 快照 `Unchanged` 不改键值、不承诺零磁盘写（§8）。⑥ 首页次级卡片实际渲染项写实；百分比口径扩展 `pctText()` / `signedPctText()`（§9、§11.2）。⑦ 预测新增 `ForecastState.Exhausted` 并固定判定顺序（§11.3）。⑧ `clockRewound` 与 `toItem()` 单侧文案两条口径写为冻结项（§7.2、§8）。 |
 | v1.9 | 按设计原型完成排版对齐：① 首页去除全部卡片容器，读数 / 趋势 / 告警 / 折叠区为平面区块 + 细线分隔；刷新入口收进顶部栏图标（账期文字 + 主题 + 刷新），删除首页操作大按钮。② 折叠区改两列 kv 网格，欠费警示色、号码全宽脱敏（`Format.maskPhone`）、专用流量行（`Format.specialFlowText`）。③ 告警行加珊瑚左边条 + 淡底。④ 设置页重写为 `.set-row` 行式排版：分段控件选间隔、描边小按钮做授权/引导、运行状态折叠（§9）。 |
 | v1.8 | 按设计原型统一显示口径（v1.6）：数值与单位间留一个空格、`pctText()` 一位小数去尾零；告警文案新增「比月底早 N 天」（`PlanCalculator.alertText`）；趋势卡补「日均 / 今天」脚注与不满 7 日也画折线；主题可手动切换（`rememberSaveable`，不动 `ScheduleState`）；本月视图 x 按日期比例定位（§9）。 |
+| v2.4 | 「今天已用」改为覆盖 00:00 起：`TodayUsageRules.compose()` = 本机 `[今天00:00, 首条快照.at)` 补量段（`local_today_gap_v1`，首条快照时采一次、同日零写） + 账单增量；当天无首条快照（00:00–07:00 静默期）改显示本机 `[今天00:00, now)`（首页按需实时读、纯内存、零落盘、不碰闸门与写序）。新增守卫：组合值 > 当月累计钳到月累计、账单增量 < 0 不出数、首条快照在未来只用账单增量。已知限制：两段口径不同（本机含免流/定向、双卡合并，7 天实测 +0.2036%）、重启截断、组件静默期不出数（§9、§11.1、§8.1）。 |
 | v1.7 | 首页信息层级重排为「读数 → 趋势 → 折叠区」：新增今日读数（接口无 today 字段，由 `SnapshotRules.todayUsedKb()` 从当天首条快照派生，缺口 / 负差 → `—`，界面标注口径）、自绘每日用量折线图（近 7 日 / 本月可切换，点位来自 `SnapshotRules.dailyUsageKb()`，断档留缺口不填 0）；欠费与账户细节默认收起。深浅双主题跟随系统，语义色集中在 `ui/Theme.kt#AppColors`，不动 `ScheduleState`（§9、§11.1）。v1.7 微调：用户确认删除进度条，占比改为「今日已用」行右端的 30 级字号；剩余 60 级、今日 40 级。`timeProgress` / `exhaustProgress` 保留为计算层 API，当前无 UI 消费点。 |
 | v2.3 | ① 月底预测速度改「近 7 个完整日（不含今天）」日均：删除小数日公式，缺口跳过、可用完整日 < 2 → `TooEarly`，剩余只乘今天之后的整天（今天已用不重复计入）；预期速度 2.33 → ≈2.77 GB/天、月底剩余 ≈12 → ≈1.2GB（§11.3）。② 对账阈值可配置：`ScheduleState.reconcileEqualKb`（30/50/100MB，默认 50），`reconcile()` 带默认值形参；一致时首页整卡不渲染（§8.1）。③ 折线图交互重做：当月 1 日至今、一天一格、可视 7 格、今天固定第 6 格、横向拖动看更早、点选气泡只显示数值；删除「近 7 日 / 本月」切换与「7 日均」文案（§9）。 |
 | v2.2 | ① 每日用量折线图接入本机历史：新增 `local_usage_daily_v1`（`daily.preferences_pb`，上月+本月 ≤62 条，逐日单独 `querySummaryForDevice`，避开 3600/7200 双桶重复累加；仅 `dayStart >= bootAt` 产点），图上一天一点、账单差分优先、本机逐日兜底、都缺不产点、交界与断档不连线（§8.1、§9）。② 对账阈值固定 100MB（删除百分比缩放），一致时首页卡片整卡不渲染。③ 点位均值收进 `TrendSeries.averageKb`，删除生产 0 引用的 `SnapshotRules.dailyAverageKb`（§9、§16）。 |
