@@ -6,8 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
@@ -50,6 +57,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -177,57 +185,9 @@ fun HomeScreen(
     val localCardVisibility = localUsageCardVisibility(localCardState)
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            // 顶栏（原型 .appbar）：左账期说明，右主题 + 刷新图标按钮
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${now.atZone(CN_ZONE).monthValue} 月账期 · 通用流量",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onToggleTheme) {
-                        Icon(
-                            painter = painterResource(
-                                if (darkTheme) R.drawable.ic_theme_light else R.drawable.ic_theme_dark
-                            ),
-                            contentDescription = if (darkTheme) "切换到浅色主题" else "切换到深色主题",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(enabled = !busy, onClick = {
-                        busy = true
-                        scope.launch {
-                            try {
-                                // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
-                                // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
-                                message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                message = "刷新失败：${e.javaClass.simpleName}"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_refresh),
-                            contentDescription = "立即刷新",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
         if (showAnyBanner) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,6 +233,25 @@ fun HomeScreen(
                 ),
                 status = status,
                 now = now,
+                darkTheme = darkTheme,
+                busy = busy,
+                onToggleTheme = onToggleTheme,
+                onRefresh = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            // MANUAL 只入队，不直连出网：闸门与写序由 RefreshCoordinator 唯一负责；
+                            // 被闸门跳过时按原因给真实反馈，不再无条件提示「已提交」
+                            message = refreshFeedback(graph.refreshCoordinator.request(Trigger.MANUAL))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            message = "刷新失败：${e.javaClass.simpleName}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
             )
         }
 
@@ -347,32 +326,109 @@ private fun Banner(text: String, actionLabel: String?, onAction: (() -> Unit)?) 
     }
 }
 
+/** 轻量 info 轻气泡触发器：点击即弹出 Tooltip，用于渐进式披露口径说明。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InfoTooltipIcon(tooltipText: String, contentDescription: String) {
+    val tooltipState = rememberTooltipState(isPersistent = true)
+    val scope = rememberCoroutineScope()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = {
+            PlainTooltip(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = tooltipText,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        },
+        state = tooltipState,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable { scope.launch { tooltipState.show() } },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_info),
+                contentDescription = contentDescription,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            )
+        }
+    }
+}
+
 /** 首屏读数（原型 .hero）：平面区块，无卡片容器。 */
 @Composable
-private fun HeroCard(summary: FlowSummary?, todayUsedKb: Long?, status: PlanStatus?, now: Instant) {
+private fun HeroCard(
+    summary: FlowSummary?,
+    todayUsedKb: Long?,
+    status: PlanStatus?,
+    now: Instant,
+    darkTheme: Boolean,
+    busy: Boolean,
+    onToggleTheme: () -> Unit,
+    onRefresh: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val daysInMonth = PlanCalculator.daysInMonth(now, CN_ZONE)
     val elapsed = PlanCalculator.elapsedDays(now, CN_ZONE)
     val allowance = summary?.let { PlanCalculator.dailyAllowanceKb(it, elapsed, daysInMonth) }
+    val statusColor = Color(PlanCalculator.statusColorArgb(status).toInt())
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 18.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("剩余通用流量", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-        Text(
-            text = if (summary == null) "尚无数据" else summary.commonBalanceKb.flowText(),
-            style = MaterialTheme.typography.displayMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.primary,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (summary == null) "尚无数据" else summary.commonBalanceKb.flowText(),
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onToggleTheme) {
+                    Icon(
+                        painter = painterResource(
+                            if (darkTheme) R.drawable.ic_theme_light else R.drawable.ic_theme_dark
+                        ),
+                        contentDescription = if (darkTheme) "切换到浅色主题" else "切换到深色主题",
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+                IconButton(enabled = !busy, onClick = onRefresh) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_refresh),
+                        contentDescription = "立即刷新",
+                        tint = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(statusColor))
             Text(
                 text = PlanCalculator.statusLabel(status),
                 style = MaterialTheme.typography.titleMedium,
-                color = Color(PlanCalculator.statusColorArgb(status).toInt()),
+                color = statusColor,
             )
             Text(
-                text = " · 更新于 ${summary?.fetchedAt.agoText(now)}",
+                text = "· ${summary?.fetchedAt.agoText(now)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
@@ -389,6 +445,12 @@ private fun HeroCard(summary: FlowSummary?, todayUsedKb: Long?, status: PlanStat
                 fontWeight = FontWeight.SemiBold,
                 color = colors.secondary,
             )
+            Box(modifier = Modifier.padding(start = 4.dp)) {
+                InfoTooltipIcon(
+                    tooltipText = "自今日首次刷新起计算（接口仅提供月累计）",
+                    contentDescription = "今天已用口径说明",
+                )
+            }
             Text(
                 text = status?.usagePct.pctText(),
                 style = MaterialTheme.typography.titleLarge,
@@ -398,12 +460,7 @@ private fun HeroCard(summary: FlowSummary?, todayUsedKb: Long?, status: PlanStat
             )
         }
         Text(
-            text = "自今日首次刷新起 · 接口仅提供月累计",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
-        Text(
-            text = "本月共 ${summary?.commonTotalKb.flowText()} · ${PlanCalculator.allowanceLine(allowance)}",
+            text = "共 ${summary?.commonTotalKb.flowText()} · ${PlanCalculator.allowanceLine(allowance)}",
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
         )
@@ -450,7 +507,16 @@ private fun TrendCard(
             modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("每日用量", style = MaterialTheme.typography.titleSmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("每日用量", style = MaterialTheme.typography.titleSmall)
+                InfoTooltipIcon(
+                    tooltipText = "● 实心点：账单日差值\n○ 空心点：本机读数（该日账单不可用）\n断档日之间不连线",
+                    contentDescription = "每日用量口径说明",
+                )
+            }
             if (usage.isEmpty()) {
                 Text(
                     text = "还没有每日用量点。多刷新几次，或等本机历史攒够一天。",
@@ -469,22 +535,23 @@ private fun TrendCard(
                         selectedEpochDay = point?.date?.toEpochDay()
                     },
                 )
-                if (usage.any { it.source == DailyUsageSource.LOCAL }) {
-                    Text(
-                        "浅色为本机读数（该日账单不可用）；不同来源与断档日之间不连线",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text("今天 ${todayUsedKb.flowText()}", style = MaterialTheme.typography.bodySmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_trend),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+                Text(
+                    text = PlanCalculator.trendText(trend.level),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
             }
-            Text(
-                text = PlanCalculator.trendText(trend.level),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
         }
     }
 }
@@ -538,13 +605,16 @@ private fun MonthUsageChart(
                 val selectedPoint = selected
                 if (selectedPoint != null) {
                     val x = slotXPx(selectedPoint.date.dayOfMonth, scrollSlots, slot)
-                    val bubbleWidthPx = with(LocalDensity.current) { 56.dp.toPx() }
+                    val initialWidthPx = with(LocalDensity.current) { 80.dp.toPx() }
+                    var bubbleWidthPx by remember { mutableFloatStateOf(initialWidthPx) }
                     val maxOffsetX = (widthPx - bubbleWidthPx).coerceAtLeast(0f)
+                    val sourceTag = if (selectedPoint.source == DailyUsageSource.LOCAL) " · 本机" else ""
                     Text(
-                        text = selectedPoint.usedKb.flowText(),
+                        text = "${selectedPoint.date.monthValue}/${selectedPoint.date.dayOfMonth} · ${selectedPoint.usedKb.flowText()}$sourceTag",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurface,
                         modifier = Modifier
+                            .onSizeChanged { bubbleWidthPx = it.width.toFloat() }
                             .offset {
                                 IntOffset((x - bubbleWidthPx / 2f).coerceIn(0f, maxOffsetX).roundToInt(), 0)
                             }
@@ -638,7 +708,6 @@ private fun MonthUsageChart(
                     }
                     TrendSeries.segments(points).forEach { segment ->
                         val segmentCoords = segment.map { coordsByDate.getValue(it) }
-                        val color = if (segment.first().source == DailyUsageSource.BILL) colors.primary else colors.secondary
                         if (segmentCoords.size >= 2) {
                             drawPath(
                                 path = Path().apply {
@@ -647,22 +716,37 @@ private fun MonthUsageChart(
                                     lineTo(segmentCoords.last().x, yOf(0L))
                                     close()
                                 },
-                                color = color.copy(alpha = 0.18f),
+                                color = colors.primary.copy(alpha = 0.18f),
                             )
                             drawPath(
                                 path = Path().apply {
                                     moveTo(segmentCoords.first().x, segmentCoords.first().y)
                                     segmentCoords.drop(1).forEach { lineTo(it.x, it.y) }
                                 },
-                                color = color,
+                                color = colors.primary,
                                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                             )
                         }
-                        segmentCoords.forEach { drawCircle(color, radius = 2.5.dp.toPx(), center = it) }
+                        segment.forEachIndexed { index, point ->
+                            val center = segmentCoords[index]
+                            val radius = 2.5.dp.toPx()
+                            if (point.source == DailyUsageSource.BILL) {
+                                drawCircle(colors.primary, radius = radius, center = center)
+                            } else {
+                                drawCircle(colors.background, radius = radius, center = center)
+                                drawCircle(
+                                    colors.primary,
+                                    radius = radius,
+                                    center = center,
+                                    style = Stroke(width = 1.5.dp.toPx()),
+                                )
+                            }
+                        }
                     }
                     selectedPoint?.let { point ->
                         val x = slotXPx(point.date.dayOfMonth, scrollSlots, slot)
                         val y = yOf(point.usedKb)
+                        val center = Offset(x, y)
                         drawLine(
                             color = colors.primary,
                             start = Offset(x, pad / 2f),
@@ -670,11 +754,17 @@ private fun MonthUsageChart(
                             strokeWidth = 1.dp.toPx(),
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f)),
                         )
-                        drawCircle(
-                            color = if (point.source == DailyUsageSource.BILL) colors.primary else colors.secondary,
-                            radius = 5.dp.toPx(),
-                            center = Offset(x, y),
-                        )
+                        if (point.source == DailyUsageSource.BILL) {
+                            drawCircle(colors.primary, radius = 5.dp.toPx(), center = center)
+                        } else {
+                            drawCircle(colors.background, radius = 5.dp.toPx(), center = center)
+                            drawCircle(
+                                colors.primary,
+                                radius = 5.dp.toPx(),
+                                center = center,
+                                style = Stroke(width = 2.dp.toPx()),
+                            )
+                        }
                     }
                 }
                 // 日期标签：画在基线下方（基线到标签 7dp、标签底距控件底 4dp）
@@ -724,10 +814,16 @@ private fun AlertLine(summary: FlowSummary?, forecast: ForecastState?, now: Inst
     ) {
         Box(
             modifier = Modifier
-                .padding(end = 11.dp)
+                .padding(end = 10.dp)
                 .width(3.dp)
                 .height(16.dp)
                 .background(barColor),
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_forecast),
+            contentDescription = null,
+            modifier = Modifier.padding(end = 6.dp).size(15.dp),
+            tint = barColor,
         )
         Text(message, style = MaterialTheme.typography.bodyMedium)
     }
@@ -741,6 +837,7 @@ private fun FoldSection(
     title: String,
     expanded: Boolean,
     onToggle: () -> Unit,
+    iconRes: Int? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -753,7 +850,20 @@ private fun FoldSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+            }
             Icon(
                 painter = painterResource(
                     if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand
@@ -801,7 +911,12 @@ private fun KvRow(content: @Composable RowScope.() -> Unit) {
 @Composable
 private fun AccountFold(summary: FlowSummary?) {
     var expanded by remember { mutableStateOf(false) }
-    FoldSection(title = "语音、欠费、余额与套餐详情", expanded = expanded, onToggle = { expanded = !expanded }) {
+    FoldSection(
+        title = "账户与语音",
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        iconRes = R.drawable.ic_account,
+    ) {
         if (summary != null) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
@@ -835,7 +950,12 @@ private fun AccountFold(summary: FlowSummary?) {
 @Composable
 private fun FlowPackageFold(summary: FlowSummary) {
     var expanded by remember { mutableStateOf(false) }
-    FoldSection(title = "流量包明细", expanded = expanded, onToggle = { expanded = !expanded }) {
+    FoldSection(
+        title = "流量包明细",
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+        iconRes = R.drawable.ic_package,
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -974,7 +1094,7 @@ internal data class TrendPoint(val date: LocalDate, val usedKb: Long, val source
  *
  * - 近 7 日：沿用既有「最近 7 个点」；本月：收敛为「当月 1 日至今」（R3，避免上月尾巴按日号挤在左侧）；
  * - 一天最多一个点（合并规则在 `LocalDailyUsage.merge`：账单优先、本机兜底、都缺不产点）；
- * - 断线条件：来源切换或日期不连续（不插值、不补 0）。
+ * - 断线条件：仅日期不连续的断档日不连线（来源切换不断线，不插值、不补 0）。
  */
 internal object TrendSeries {
 
@@ -1065,14 +1185,12 @@ internal object TrendSeries {
         return if (best != null && bestDistance <= maxDistancePx) best else null
     }
 
-    /** 连续段：同源且日期相邻才连线；单点段只画点。 */
+    /** 连续段：日期相邻即连线（统一主色）；仅断档日拆段，单点段只画点。 */
     fun segments(points: List<TrendPoint>): List<List<TrendPoint>> {
         val result = mutableListOf<MutableList<TrendPoint>>()
         points.forEachIndexed { index, point ->
             val previous = points.getOrNull(index - 1)
-            val connected = previous != null &&
-                previous.source == point.source &&
-                previous.date.plusDays(1) == point.date
+            val connected = previous != null && previous.date.plusDays(1) == point.date
             if (connected) {
                 result.last() += point
             } else {

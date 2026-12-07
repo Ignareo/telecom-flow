@@ -120,15 +120,14 @@ class TrendSeriesTest {
     }
 
     @Test
-    fun segments_sourceSwitch_breaksLine() {
+    fun segments_sourceSwitch_staysConnected() {
         val points = listOf(
-            point("2026-12-01", 10L, DailyUsageSource.BILL),
-            point("2026-12-02", 20L, DailyUsageSource.LOCAL),
+            point("2026-12-01", 10L, DailyUsageSource.LOCAL),
+            point("2026-12-02", 20L, DailyUsageSource.BILL),
         )
         val segments = TrendSeries.segments(points)
-        assertEquals(2, segments.size)
-        assertEquals(DailyUsageSource.BILL, segments[0].single().source)
-        assertEquals(DailyUsageSource.LOCAL, segments[1].single().source)
+        assertEquals("连续日即使来源切换也不断线", 1, segments.size)
+        assertEquals(2, segments.single().size)
     }
 
     @Test
