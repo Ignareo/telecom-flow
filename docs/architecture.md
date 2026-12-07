@@ -160,7 +160,11 @@ LocalUsageStore（daily.preferences_pb 的 local_usage_v1 键）
 | `local/UsageAccess.kt` | appops `GET_USAGE_STATS` 探测 | 只读；未授予不调 nsm |
 | `data/LocalUsageStore.kt` | `local_usage_v1` 键读写（复用 daily DataStore） | 损坏按 null；`Kept` 不改键值 |
 | `ui/Theme.kt` | 深浅双主题（`AppColors` 语义色：玉 / 琥珀 / 珊瑚） | 跟随系统，不持久化开关 |
-| `data/SnapshotStore.kt#SnapshotRules` | 快照规则 + `todayUsedKb` / `dailyUsageKb` / 趋势判定（纯函数） | 接口无 today 字段，今日读数只此一处派生 |
+| `data/SnapshotStore.kt#SnapshotRules` | 快照规则 + `dailyUsageKb` / 趋势判定（纯函数） | 接口无 today 字段；今日读数不在本类，见 `local/TodayUsage.kt` |
+| `local/TodayUsage.kt` | 「今天已用」唯一实现 `TodayUsageRules.compose()`（**纯本机口径**：本机窗口 → 补量段+账单增量 → 仅账单增量 → `—`；主路径不钳制） | 纯函数、`now` 注入；UI 只消费结果，不相加、不判断 |
+| `local/TodayLocalGap.kt` | `TodayLocalGap` 补量段模型 + `TodayLocalGapRules`（`matchesDay` / `decide`）+ `recordTodayGapQuietly` | 只采当天首条快照前的本机段；同日同端点零写零 binder；现为**降级①**的数据源 |
+| `data/TodayLocalGapStore.kt` | `local_today_gap_v1` 键读写（复用 daily DataStore） | `Kept` 不改键值；损坏按 null |
+| `ui/TodayLocalUsageHolder.kt` | 静默期本机读数探针（纯内存缓存：超时 + 最小刷新间隔） | 零落盘、零出网；`now` 由调用方注入 |
 | `ui/HomeScreen.kt` | 首页树、四类横幅、首屏读数、本机已用卡片、自绘折线图、折叠区 | 不重算偏差 / 今日用量 / 差值；时间只用注入时钟 |
 | `ui/AppRoot.kt` | 三页导航、外部授权状态 `ON_RESUME` 重读 | 写操作全交 `AppGraph` |
 | `ui/SettingsScreen.kt` | 设置页渲染与回调；「数据源」诊断区（授权 / 采样 / 窗口 / 覆盖 / 状态） | 不自己落盘；诊断数值走 `ui/Format.kt` |
